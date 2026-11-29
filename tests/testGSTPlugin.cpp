@@ -8,6 +8,7 @@ using Catch::Matchers::Equals;
 
 #include <gst-plugin/audio.hpp>
 #include <gst-plugin/video.hpp>
+#include <map>
 #include <moonlight/fec.hpp>
 #include <string>
 
@@ -153,6 +154,108 @@ TEST_CASE_METHOD(GStreamerTestsFixture, "RTP VIDEO Splits", "[GSTPlugin]") {
   g_object_unref(rtpmoonlightpay);
   REQUIRE(get_buf_refcount(payload_buf) == 1);
   gst_buffer_unref(payload_buf);
+}
+
+TEST_CASE_METHOD(GStreamerTestsFixture, "RTP VIDEO large frames", "[GSTPlugin]") {
+  auto rtpmoonlightpay = (gst_rtp_moonlight_pay_video *)g_object_new(gst_TYPE_rtp_moonlight_pay_video, nullptr);
+  rtpmoonlightpay->payload_size = 8 + MAX_RTP_HEADER_SIZE; // 8 bytes of payload per packet
+  rtpmoonlightpay->fec_percentage = 20;
+  rtpmoonlightpay->add_padding = true;
+  auto rtp_packet_size = rtpmoonlightpay->payload_size + (int)sizeof(moonlight::NV_VIDEO_PACKET);
+
+  struct Block {
+    int data_shards = -1;
+    int fec_percentage = -1;
+    int last_block = -1;
+    std::vector<std::vector<unsigned char>> packets;
+  };
+
+  // Splits a frame of `data_packets` packets, and groups what comes out by FEC block, as Moonlight reads them
+  auto split = [&](int data_packets) {
+    auto payload = std::string(data_packets * 8 - 8, 'x'); // the first 8 bytes are the video short header
+    auto payload_buf = gst_buffer_new_and_fill(payload.size(), payload.c_str());
+    auto rtp_packets = gst_moonlight_video::split_into_rtp(rtpmoonlightpay, payload_buf);
+
+    std::map<int, Block> blocks;
+    for (int i = 0; i < gst_buffer_list_length(rtp_packets); i++) {
+      auto content = gst_buffer_copy_content(gst_buffer_list_get(rtp_packets, i));
+      auto header = reinterpret_cast<gst_moonlight_video::VideoRTPHeaders *>(content.data());
+      uint32_t fec_info = header->packet.fecInfo;
+      auto &block = blocks[(header->packet.multiFecBlocks >> 4) & 0x3];
+
+      REQUIRE((int)((fec_info >> 12) & 0x3FF) == (int)block.packets.size()); // shard index within its block
+      if (block.packets.empty()) {
+        block.data_shards = (int)(fec_info >> 22);
+        block.fec_percentage = (int)((fec_info >> 4) & 0xFF);
+        block.last_block = (header->packet.multiFecBlocks >> 6) & 0x3;
+      }
+      REQUIRE(block.data_shards == (int)(fec_info >> 22));
+      block.packets.push_back(content);
+    }
+
+    gst_buffer_list_unref(rtp_packets);
+    gst_buffer_unref(payload_buf);
+    return blocks;
+  };
+
+  auto check = [&](const std::map<int, Block> &blocks, int data_packets, int nr_blocks) {
+    REQUIRE((int)blocks.size() == nr_blocks);
+    int total_data = 0;
+    for (const auto &[idx, block] : blocks) {
+      // What Moonlight expects from the header has to match what was sent
+      auto parity_shards = (block.data_shards * block.fec_percentage + 99) / 100;
+      REQUIRE((int)block.packets.size() == block.data_shards + parity_shards);
+      REQUIRE(block.last_block == nr_blocks - 1);
+      if (parity_shards > 0) {
+        REQUIRE((int)block.packets.size() <= DATA_SHARDS_MAX);
+      }
+      total_data += block.data_shards;
+    }
+    REQUIRE(total_data == data_packets);
+  };
+
+  SECTION("4 blocks when 3 can't hold the full FEC") {
+    auto blocks = split(800); // 3 blocks of 267 + 54 parity is more than 255
+    check(blocks, 800, 4);
+    REQUIRE(blocks[0].fec_percentage == 20);
+  }
+
+  SECTION("Less FEC when 4 blocks can't hold it all") {
+    auto blocks = split(1000); // 4 blocks of 250: room for 5 parity shards each
+    check(blocks, 1000, 4);
+    REQUIRE(blocks[0].fec_percentage == 2);
+    REQUIRE(blocks[0].packets.size() == 255);
+
+    // The reduced FEC still recovers a lost packet
+    auto &block = blocks[0];
+    auto data_shards = block.data_shards;
+    auto total_shards = (int)block.packets.size();
+    auto expected = block.packets[0];
+    std::vector<unsigned char *> packets_ptr(total_shards);
+    for (int i = 0; i < total_shards; i++) {
+      packets_ptr[i] = block.packets[i].data();
+    }
+    std::fill(block.packets[0].begin(), block.packets[0].end(), 0);
+    std::vector<unsigned char> marks(total_shards, 0);
+    marks[0] = 1;
+    auto rs = moonlight::fec::create(data_shards, total_shards - data_shards);
+    REQUIRE(moonlight::fec::decode(rs.get(), &packets_ptr.front(), &marks.front(), total_shards, rtp_packet_size) == 0);
+    auto header_size = sizeof(gst_moonlight_video::VideoRTPHeaders);
+    REQUIRE_THAT(std::vector<unsigned char>(block.packets[0].begin() + header_size, block.packets[0].end()),
+                 Equals(std::vector<unsigned char>(expected.begin() + header_size, expected.end())));
+  }
+
+  SECTION("No FEC, but valid headers, once a block holds more than 255 packets") {
+    auto blocks = split(2000); // 4 blocks of 500
+    check(blocks, 2000, 4);
+    for (const auto &[idx, block] : blocks) {
+      REQUIRE(block.fec_percentage == 0);
+      REQUIRE(block.data_shards == 500);
+    }
+  }
+
+  REQUIRE(GST_OBJECT_REFCOUNT(rtpmoonlightpay) == 1);
+  g_object_unref(rtpmoonlightpay);
 }
 
 TEST_CASE_METHOD(GStreamerTestsFixture, "Create RTP VIDEO packets", "[GSTPlugin]") {
