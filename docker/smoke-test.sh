@@ -40,12 +40,13 @@ gst-inspect-1.0 x264enc >/dev/null 2>&1 || fail "x264enc element not found"
 
 echo "==> 6. HW encoder plugin files present (elements need a GPU to register)"
 GST_PLUGINS_DIR=/usr/local/lib64/gstreamer-1.0
-for plugin in libgstnvcodec.so libgstvaapi.so libgstmsdk.so; do
+for plugin in libgstnvcodec.so libgstva.so libgstmsdk.so; do
   [ -e "$GST_PLUGINS_DIR/$plugin" ] || fail "$plugin missing from $GST_PLUGINS_DIR"
 done
 
 echo "==> 7. VA-API driver files present (encoding still needs a GPU)"
 [ -e /usr/lib64/dri-nonfree/iHD_drv_video.so ] || fail "Intel non-free iHD VA driver missing (intel-media-driver not installed?)"
+[ -e /usr/lib64/dri/i965_drv_video.so ] || fail "Intel legacy i965 VA driver missing (libva-intel-driver not installed?)"
 [ -e /usr/lib64/dri-freeworld/radeonsi_drv_video.so ] || fail "AMD freeworld VA driver missing (mesa-va-drivers-freeworld not installed?)"
 
 echo "==> 8. Embedded PulseAudio + supervisord present"
