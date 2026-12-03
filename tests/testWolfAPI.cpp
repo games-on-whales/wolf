@@ -608,6 +608,7 @@ TEST_CASE("Lobbies APIs", "[API]") {
     REQUIRE(sessions.success);
     REQUIRE(sessions.lobbies.size() == 1);
     REQUIRE_THAT(sessions.lobbies[0].id, Equals(lobby_res.lobby_id));
+    REQUIRE_THAT(sessions.lobbies[0].runner_state_folder, Equals("runner_state_folder"));
     REQUIRE(sessions.lobbies[0].connected_sessions.size() == 0);
   }
 

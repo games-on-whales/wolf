@@ -110,6 +110,10 @@ struct Lobby {
 
   const bool stop_when_everyone_leaves;
   /**
+   * The folder the app keeps its state in (on the host)
+   */
+  const std::string runner_state_folder;
+  /**
    * The app that is currently running in the lobby
    */
   std::shared_ptr<Runner> runner;
