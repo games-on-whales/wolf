@@ -152,6 +152,12 @@ struct LobbyCreateResponse {
   std::string lobby_id;
 };
 
+struct LobbyInUseResponse {
+  bool success = false;
+  std::string error;
+  std::string lobby_id; // the running lobby that already uses this runner_state_folder
+};
+
 struct RunnerStartRequest {
   bool stop_stream_when_over;
   events::RunnerTypes runner;
