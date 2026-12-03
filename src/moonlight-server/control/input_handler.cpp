@@ -106,11 +106,12 @@ std::shared_ptr<events::JoypadTypes> create_new_joypad(const events::StreamSessi
               controller_number,
               session.session_id);
     auto result =
-        XboxOneJoypad::create({.name = "Wolf X-Box One (virtual) pad",
+        XboxOneJoypad::create({.name = "Microsoft X-Box One pad",
                                // https://github.com/torvalds/linux/blob/master/drivers/input/joystick/xpad.c#L147
                                .vendor_id = 0x045E,
                                .product_id = 0x02EA,
-                               .version = 0x0408});
+                               .version = 0x0408,
+                               .device_phys = "wolf/xbox"});
     if (!result) {
       logs::log(logs::error, "Failed to create Xbox One joypad: {}", result.getErrorMessage());
       return {};

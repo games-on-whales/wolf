@@ -26,6 +26,7 @@ set(SRC_LIST
 
 option(TEST_RUST_WAYLAND "Test our custom Rust wayland compositor" ON)
 if (UNIX AND NOT APPLE)
+    add_test(NAME input-diagnostics COMMAND bash "${CMAKE_SOURCE_DIR}/tests/scripts/wolf-input-diag.sh")
     if (TEST_RUST_WAYLAND)
         find_package(PkgConfig)
         pkg_check_modules(wayland-client REQUIRED IMPORTED_TARGET wayland-client)

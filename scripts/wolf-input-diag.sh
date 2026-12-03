@@ -34,7 +34,7 @@
 #
 # The `host` audit is the one that catches the real-world "DualSense input leaks
 # into host" class of bug (games-on-whales/wolf#451): a Wolf virtual device whose
-# name is NOT matched by /etc/udev/rules.d/85-wolf.rules keeps logind's default
+# identity is NOT matched by /etc/udev/rules.d/85-wolf.rules keeps logind's default
 # `uaccess` ACL, so the host's logged-in desktop user can read the controller.
 #
 set -euo pipefail
@@ -112,18 +112,21 @@ host_name_for() {
 # HOST-LEAK audit (the wolf#451 class): can the desktop user reach a Wolf pad?
 # ---------------------------------------------------------------------------
 
-# List every host input/hidraw device that Wolf created (name starts with "Wolf").
-# Emits: NODE<TAB>MAJ:MIN<TAB>NAME<TAB>IS_TOUCHPAD(0/1)
+# List Wolf devices by their legacy name or Xbox physical-path marker.
+# Emits: NODE<TAB>MAJ:MIN<TAB>NAME<TAB>IS_TOUCHPAD(0/1)<TAB>PHYS
 host_wolf_devices() {
-  local d dev name tp node
-  for d in /sys/class/input/event* /sys/class/hidraw/hidraw*; do
+  local sysfs="${1:-/sys}"
+  local d dev name phys tp node
+  for d in "$sysfs"/class/input/event* "$sysfs"/class/hidraw/hidraw*; do
     [ -r "$d/dev" ] || continue
     name=""
     if [ -r "$d/device/name" ]; then name=$(cat "$d/device/name"); fi
     if [ -z "$name" ] && [ -r "$d/device/uevent" ]; then
       name=$(sed -n 's/^HID_NAME=//p' "$d/device/uevent")
     fi
-    case "$name" in Wolf*) ;; *) continue ;; esac
+    phys=""
+    if [ -r "$d/device/phys" ]; then phys=$(cat "$d/device/phys"); fi
+    case "$name" in Wolf*) ;; *) [ "$phys" = "wolf/xbox" ] || continue ;; esac
     read -r dev < "$d/dev"
     case "$d" in
       */class/input/*)  node="/dev/input/$(basename "$d")" ;;
@@ -132,9 +135,9 @@ host_wolf_devices() {
     esac
     tp=0
     if command -v udevadm >/dev/null 2>&1; then
-      udevadm info --query=property --name="$node" 2>/dev/null | grep -q '^ID_INPUT_TOUCHPAD=1' && tp=1
+      if udevadm info --query=property --name="$node" 2>/dev/null | grep -q '^ID_INPUT_TOUCHPAD=1'; then tp=1; fi
     fi
-    printf '%s\t%s\t%s\t%s\n' "$node" "$dev" "$name" "$tp"
+    printf '%s\t%s\t%s\t%s\t%s\n' "$node" "$dev" "$name" "$tp" "$phys"
   done
 }
 
@@ -156,21 +159,18 @@ node_nonroot_access() {
   printf '%s' "$out"
 }
 
-# Does 85-wolf.rules contain a rule matching this exact device name?
-rule_matches_name() {
-  local name="$1"
+# Does 85-wolf.rules contain a matching name or phys attribute pattern?
+rule_matches_attribute() {
+  local attribute="$1" value="$2"
   [ -r "$RULES_FILE" ] || return 2
-  # Pull every ATTR{name}/ATTRS{name} match pattern out of the rules file and
-  # test each against the device name as a shell glob. This handles both exact
-  # names and globs like "Wolf *virtual*", so coverage stays correct regardless
-  # of how the rules are written.
+  # Read the patterns for this attribute and compare them as shell globs.
   local pat
   while IFS= read -r pat; do
     # shellcheck disable=SC2254
-    case "$name" in
+    case "$value" in
       $pat) return 0 ;;
     esac
-  done < <(grep -oE 'ATTRS?\{name\}=="[^"]*"' "$RULES_FILE" | sed -E 's/.*=="([^"]*)"/\1/')
+  done < <(grep -oE "ATTRS?\\{$attribute\\}==\"[^\"]*\"" "$RULES_FILE" | sed -E 's/.*=="([^"]*)"/\1/')
   return 1
 }
 
@@ -180,18 +180,23 @@ cmd_host() {
   [ -r "$RULES_FILE" ] || warn "rules file not readable — cannot cross-check name coverage."
   echo
   local any=0 leaks=0 uncovered=0
-  while IFS=$'\t' read -r node mm name tp; do
+  while IFS=$'\t' read -r node mm name tp phys; do
     [ -n "$node" ] || continue
     any=1
     local label="$name"; [ "$tp" = 1 ] && label="$name [TOUCHPAD pointer]"
     local access; access=$(node_nonroot_access "$node")
-    local covered="?"; if rule_matches_name "$name"; then covered="yes"; else covered="no"; fi
+    local covered="?"
+    if rule_matches_attribute name "$name" || { [ -n "$phys" ] && rule_matches_attribute phys "$phys"; }; then
+      covered="yes"
+    else
+      covered="no"
+    fi
 
     if [ -n "$access" ]; then
       leaks=$((leaks+1))
       bad "LEAK  $node ($mm) '$label'"
       printf '          reachable by non-root: %s\n' "$access"
-      [ "$covered" = "no" ] && printf '          → no rule in %s matches name \"%s\"\n' "$RULES_FILE" "$name"
+      [ "$covered" = "no" ] && printf '          → no rule in %s matches name "%s" or phys "%s"\n' "$RULES_FILE" "$name" "$phys"
     elif [ "$covered" = "no" ]; then
       uncovered=$((uncovered+1))
       warn "UNCOVERED $node ($mm) '$label' — locked now, but no rule matches \"$name\" (fragile)."
@@ -202,13 +207,13 @@ cmd_host() {
 
   echo
   if [ "$any" = 0 ]; then
-    warn "No 'Wolf …' virtual devices found on the host. Connect a client + controller first."
+    warn "No Wolf virtual devices found on the host. Connect a client + controller first."
     return 0
   fi
   if [ "$leaks" -gt 0 ]; then
     bad "$leaks device(s) readable by the host desktop user — controller input is LEAKING to the host."
-    echo  "     Fix: (re)install the shipped 85-wolf.rules into $RULES_FILE — its \"Wolf *virtual*\""
-    echo  "     glob covers every name above (pads, the DualSense touchpad/motion child nodes, and hidraw),"
+    echo  "     Fix: (re)install the shipped 85-wolf.rules into $RULES_FILE. Its name and phys matches"
+    echo  "     cover the pads, DualSense touchpad/motion child nodes, and hidraw,"
     echo  "     then: sudo udevadm control --reload-rules && sudo udevadm trigger, and re-plug the controller."
     return 1
   elif [ "$uncovered" -gt 0 ]; then
@@ -363,12 +368,14 @@ cmd_all() {
   echo "   $0 live <container>   # pass/fail A+B for the container you're using"
 }
 
-case "${1:-all}" in
-  host)     cmd_host ;;
-  discover) cmd_discover ;;
-  static)   cmd_static ;;
-  monitor)  shift; cmd_monitor "$@" ;;
-  live)     shift; cmd_live "$@" ;;
-  all)      cmd_all ;;
-  *) die "unknown command '$1' (host|discover|static|monitor|live|all)" ;;
-esac
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  case "${1:-all}" in
+    host)     cmd_host ;;
+    discover) cmd_discover ;;
+    static)   cmd_static ;;
+    monitor)  shift; cmd_monitor "$@" ;;
+    live)     shift; cmd_live "$@" ;;
+    all)      cmd_all ;;
+    *) die "unknown command '$1' (host|discover|static|monitor|live|all)" ;;
+  esac
+fi
