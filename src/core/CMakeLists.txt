@@ -52,7 +52,7 @@ if (UNIX AND NOT APPLE)
         FetchContent_Declare(
                 inputtino
                 GIT_REPOSITORY https://github.com/games-on-whales/inputtino.git
-                GIT_TAG fd136cf)
+                GIT_TAG 7eaef0673610677dc6e273c8c8c73ff8aabf5504)
         FetchContent_MakeAvailable(inputtino)
     endif ()
 

@@ -13,9 +13,9 @@ KERNEL=="uhid", MODE="0660", GROUP="input", TAG+="uaccess"
 # desktop user an ACL (uaccess) on them, so the streamed controller also drives
 # the host desktop. See https://github.com/games-on-whales/wolf/issues/451
 #
-# We match on the "Wolf *virtual*" name glob: every device Wolf creates is named
-# "Wolf ... (virtual) ...", so this covers all current and future sub-devices
-# without matching unrelated "Wolf" hardware.
+# The "Wolf *virtual*" name glob covers existing devices and the DualSense and
+# Nintendo controllers. The Xbox controller uses a standard name for game
+# compatibility and is identified separately by its Wolf-specific phys attribute.
 # We then (a) park them on the phantom seat9 and (b) strip the uaccess ACL. Both
 # the device's own name (ATTR, for uinput pads) and any ancestor's name (ATTRS,
 # for the uhid DualSense child devices) are matched. The hidraw node has no name
@@ -24,3 +24,6 @@ KERNEL=="uhid", MODE="0660", GROUP="input", TAG+="uaccess"
 SUBSYSTEM=="input",  ATTR{name}=="Wolf *virtual*",  MODE="0660", GROUP="input", ENV{ID_SEAT}="seat9", TAG-="uaccess"
 SUBSYSTEMS=="input", ATTRS{name}=="Wolf *virtual*", MODE="0660", GROUP="input", ENV{ID_SEAT}="seat9", TAG-="uaccess"
 KERNEL=="hidraw*",   ATTRS{uevent}=="*HID_NAME=Wolf *virtual*", MODE="0660", GROUP="input", ENV{ID_SEAT}="seat9", TAG-="uaccess"
+
+# Match Xbox input devices and their event/js children without affecting physical pads.
+SUBSYSTEM=="input", ATTRS{phys}=="wolf/xbox", MODE="0660", GROUP="input", ENV{ID_SEAT}="seat9", TAG-="uaccess"
