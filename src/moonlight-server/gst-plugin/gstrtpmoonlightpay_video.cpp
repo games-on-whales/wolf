@@ -239,21 +239,24 @@ static GstFlowReturn gst_rtp_moonlight_pay_video_generate_output(GstBaseTransfor
   if (inbuf == nullptr)
     return GST_FLOW_OK;
 
-  /* Time the frame spent in this pipeline since it was stamped, reported to Moonlight as host processing latency */
-  GstClockTime frame_running_time = GST_CLOCK_TIME_NONE;
-  if (trans->segment.format == GST_FORMAT_TIME && GST_BUFFER_PTS_IS_VALID(inbuf)) {
-    frame_running_time = gst_segment_to_running_time(&trans->segment, GST_FORMAT_TIME, GST_BUFFER_PTS(inbuf));
-  }
-  GstClockTime now_running_time = GST_CLOCK_TIME_NONE;
-  if (GstClock *clock = gst_element_get_clock(GST_ELEMENT(trans))) {
-    now_running_time = gst_clock_get_time(clock) - gst_element_get_base_time(GST_ELEMENT(trans));
-    gst_object_unref(clock);
-  }
-
+  /* Host processing latency: from the frame leaving the video producer to now, right before FEC covers the header */
+  auto produced = gst_moonlight_video::frame_produced_time(inbuf);
+  auto split_start = gst_moonlight_video::system_clock_now();
   auto rtp_packets = gst_moonlight_video::split_into_rtp(
       rtpmoonlightpay_video,
       inbuf,
-      gst_moonlight_video::host_processing_latency(frame_running_time, now_running_time));
+      gst_moonlight_video::host_processing_latency(produced, split_start));
+
+  if (GST_CLOCK_TIME_IS_VALID(produced)) {
+    auto split_end = gst_moonlight_video::system_clock_now();
+    GST_LOG_OBJECT(trans,
+                   "frame %u: produced to FEC start %" GST_STIME_FORMAT ", packets and FEC %" GST_STIME_FORMAT
+                   ", produced to FEC end %" GST_STIME_FORMAT,
+                   rtpmoonlightpay_video->frame_num - 1,
+                   GST_STIME_ARGS(GST_CLOCK_DIFF(produced, split_start)),
+                   GST_STIME_ARGS(GST_CLOCK_DIFF(split_start, split_end)),
+                   GST_STIME_ARGS(GST_CLOCK_DIFF(produced, split_end)));
+  }
 
   /* Send the generated packets to any downstream listener */
   gst_pad_push_list(trans->srcpad, rtp_packets);

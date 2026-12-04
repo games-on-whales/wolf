@@ -43,16 +43,15 @@ struct VideoShortHeader {
 
 /**
  * Converts the time a frame spent in the host pipeline into the 1/10 ms units of the video header.
- * Both times are running times of the same pipeline clock.
+ * Both times are read on the same clock.
  * Returns 0 (unknown) when either time is missing or the frame is stamped in the future,
  * and saturates at the largest value the field can carry.
  */
-static inline uint16_t host_processing_latency(GstClockTime frame_running_time, GstClockTime now_running_time) {
-  if (!GST_CLOCK_TIME_IS_VALID(frame_running_time) || !GST_CLOCK_TIME_IS_VALID(now_running_time) ||
-      now_running_time < frame_running_time) {
+static inline uint16_t host_processing_latency(GstClockTime produced, GstClockTime now) {
+  if (!GST_CLOCK_TIME_IS_VALID(produced) || !GST_CLOCK_TIME_IS_VALID(now) || now < produced) {
     return 0;
   }
-  const uint64_t duration_us = (now_running_time - frame_running_time) / GST_USECOND;
+  const uint64_t duration_us = (now - produced) / GST_USECOND;
   return static_cast<uint16_t>(std::min<uint64_t>((duration_us + 50) / 100, std::numeric_limits<uint16_t>::max()));
 }
 
