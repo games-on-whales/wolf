@@ -51,8 +51,8 @@ if (UNIX AND NOT APPLE)
     else ()
         FetchContent_Declare(
                 inputtino
-                GIT_REPOSITORY https://github.com/ScottishTapWater/inputtino.git
-                GIT_TAG 72939ce07bf8e8bb13e2b5978fa5fcdd9bb1aeca)
+                GIT_REPOSITORY https://github.com/games-on-whales/inputtino.git
+                GIT_TAG af8d4b2d7efa8023992b4a9d3c89c24d7e08ed2f)
         FetchContent_MakeAvailable(inputtino)
     endif ()
 
