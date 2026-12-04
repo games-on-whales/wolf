@@ -254,6 +254,7 @@ UnixSocketServer::UnixSocketServer(boost::asio::io_context &io_context,
                        .summary = "Create a new lobby",
                        .request_description = APIDescription{.json_schema = rfl::json::to_schema<CreateLobbyRequest>()},
                        .response_description = {{200, {.json_schema = rfl::json::to_schema<LobbyCreateResponse>()}},
+                                                {409, {.json_schema = rfl::json::to_schema<LobbyInUseResponse>()}},
                                                 {500, {.json_schema = rfl::json::to_schema<GenericErrorResponse>()}}},
                        .handler = [this](auto req, auto socket) { endpoint_LobbyCreate(req, socket); },
                    });
