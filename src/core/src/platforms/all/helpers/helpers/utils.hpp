@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <boost/endian.hpp>
 #include <boost/json.hpp>
+#include <charconv>
 #include <helpers/logger.hpp>
 #include <optional>
 #include <range/v3/view.hpp>
@@ -55,6 +56,20 @@ inline std::vector<std::string_view> split(std::string_view str, char separator)
  */
 inline std::string to_string(std::string_view str) {
   return {str.begin(), str.end()};
+}
+
+/**
+ * Parses a whole string as an unsigned decimal, like the session and client IDs that travel as strings
+ * (JSON can't carry their 64 bits). Empty, non-numeric, signed, trailing-garbage and out-of-range input
+ * gives std::nullopt, where std::stoull would throw or accept part of it.
+ */
+inline std::optional<std::size_t> parse_id(std::string_view str) noexcept {
+  std::size_t id;
+  auto [end, err] = std::from_chars(str.data(), str.data() + str.size(), id);
+  if (err != std::errc{} || end != str.data() + str.size()) {
+    return std::nullopt;
+  }
+  return id;
 }
 
 inline const char *get_env(const char *tag, const char *def = nullptr) noexcept {
