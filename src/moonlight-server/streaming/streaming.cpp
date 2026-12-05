@@ -117,6 +117,14 @@ void start_video_producer(const std::string &session_id,
     logs::log(logs::debug, "Setting up waylanddisplaysrc");
 
     auto wayland_plugin_el = gst_bin_get_by_name(GST_BIN(pipeline.get()), "wolf_wayland_source");
+    /* Stamp each frame as it leaves the compositor; rtpmoonlightpay_video reports the time since then to Moonlight */
+    auto wayland_src_pad = gst_element_get_static_pad(wayland_plugin_el, "src");
+    gst_pad_add_probe(wayland_src_pad,
+                      GST_PAD_PROBE_TYPE_BUFFER,
+                      gst_moonlight_video::stamp_frame_produced,
+                      nullptr,
+                      nullptr);
+    gst_object_unref(wayland_src_pad);
     auto wayland_plugin_ptr = gst_element_ptr(wayland_plugin_el, ::gst_object_unref);
     bus_data_ptr->wayland_plugin.swap(wayland_plugin_ptr);
 
