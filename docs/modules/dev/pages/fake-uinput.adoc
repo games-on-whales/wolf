@@ -1,0 +1,138 @@
+= Faking uinput in Docker
+
+xref:fake-udev.adoc[fake-udev] lets Wolf hot-plug the virtual devices _it_ creates into a running
+container. Here we want the opposite: to let an application _inside_ a container create its own
+`uinput` devices. The usual case is
+https://partner.steamgames.com/doc/features/steam_controller/steam_input_gamepad_emulation_bestpractices[Steam Input],
+which grabs a controller and re-exposes a remapped virtual pad through `/dev/uinput`.
+
+== The problem
+
+Our session containers are unprivileged: `/dev` is a fresh `tmpfs`, the container lives in its own
+network namespace, and it isn't granted the capabilities to create device nodes. So when an app opens
+`/dev/uinput` and issues `UI_DEV_CREATE`:
+
+* there is no `/dev/uinput` in the container to begin with; and
+* even if there were, the node the kernel creates would never show up in the container's `tmpfs`
+  `/dev`, and no udev event would reach the container's network namespace footnote:[The very same
+  reasons xref:fake-udev.adoc[fake-udev] has to exist.].
+
+== Let Wolf do the privileged part
+
+The idea is to keep the container unprivileged and let Wolf, on the host, do the bits that actually
+need privilege, reusing the machinery it already has for its own virtual pads.
+
+An app opts in by setting `WOLF_FAKE_UINPUT=1` in its runner `env` footnote:[An env var rather than a
+dedicated field on purpose: it is one of the few runner fields that round-trips faithfully through
+every client (including wolf-ui, which rebuilds the runner from a typed model and would drop an
+unknown field), and it matches how `GOW_REQUIRED_DEVICES` and `RUN_SWAY` are already configured.].
+For those apps Wolf injects a small `LD_PRELOAD` shim (`src/fake-uinput`) that intercepts only
+`ioctl(fd, UI_DEV_CREATE)` and `UI_DEV_DESTROY`; everything else is passed straight through. On
+create the shim resolves the new device's sysfs name (`UI_GET_SYSNAME`) and tells Wolf about it over
+a socket that belongs to that session.
+
+The shim is built for every architecture the app may run (x86_64 and i686 for Steam's 32-bit client,
+aarch64 on Arm) and mounted under `/usr/lib/wolf/fake-uinput/<arch>/`. `LD_PRELOAD` names it with the
+loader's `$PLATFORM` token, so each process loads the matching build whatever the image's own library
+layout is. On x86_64 glibc expands `$PLATFORM` to `haswell` or `xeon_phi` on Intel CPUs of that class
+instead of `x86_64`, so the 64-bit build is mounted under those names too.
+
+.The requests the shim sends
+[source]
+....
+POST /api/v1/runtime/plug-udev-device     {"sysfs_name": "input42"}
+POST /api/v1/runtime/unplug-udev-device   {"sysfs_name": "input42"}
+....
+
+The body does not say which session it is from. When Wolf starts the session's container it creates a
+socket for that session alone (`<state folder>/runtime/wolf-runtime-<session id>.sock`, a directory no container sees), mounts it into that
+container at `/tmp/.wolf-runtime.sock` and points `WOLF_FAKE_UINPUT_SOCKET` at it. The session is
+the one the socket was made for. The socket is removed when the container ends.
+
+The socket is in `/tmp` rather than under `/run` because of Steam: its 64-bit client runs inside
+pressure-vessel, which gives it a private `/run` (and `/var/run` points there) but shares `/tmp`.
+
+Wolf reads the device from sysfs and hands it to the same code path it uses for its own pads: `mknod`
+the node into the right container and broadcast the udev event through fake-udev. The container is
+given the real `/dev/uinput` so the app can create the device, but Wolf does everything else, so no
+`CAP_MKNOD` and no `/dev/input` bind-mount.
+
+[plantuml,format=svg]
+....
+title: Steam Input creating a pad inside a container
+autonumber
+
+participant App as "App (Steam)"
+participant Shim as "fake-uinput shim"
+participant uinput as "/dev/uinput (host kernel)"
+participant Wolf as Wolf
+participant Runner as "docker runner"
+
+App->uinput: open + UI_DEV_CREATE
+Shim->uinput: (passthrough) real device created on host
+Shim->Wolf: POST plug-udev-device {sysfs_name} (on the session's socket)
+Wolf->Runner: PlugDeviceEvent
+Runner->App: mknod node in container + fake-udev "add"
+App->App: game opens /dev/input/eventX
+....
+
+The relevant code is `src/fake-uinput` (the shim), `api/runtime_socket.cpp` (the per-session socket),
+`api/runtime_requests.hpp` (request validation), `api/fake_uinput.hpp` (sysfs -> `PlugDeviceEvent`),
+and the injection in `sessions/common.cpp`.
+
+== Security
+
+Handing a container the host's real `/dev/uinput` is a deliberate trade-off: a process in the
+container creates devices in the *host* kernel, so a virtual keyboard or pointer created this way
+appears on the host and could inject input into the host session footnote:[The escape vector raised
+upstream in https://github.com/games-on-whales/wolf/issues/81[#81].]. It is opt-in per app
+(`WOLF_FAKE_UINPUT=1`) and off by default, which bounds the exposure to apps the operator has
+explicitly enabled.
+
+Those devices are kept off the host's `seat0` the same way Wolf's own virtual devices are. The name
+rules in `85-wolf.rules` cannot match them: the app picks the device name, and Steam Input calls its
+pad `Microsoft X-Box 360 pad`. Renaming it would break SDL, which looks controllers up by name to
+choose a button mapping. Instead the shim sets `phys` to `wolf-fake-uinput/0` (a `UI_SET_PHYS` before
+the `UI_DEV_CREATE` it is already intercepting), and `85-wolf.rules` matches on that, parking the
+device on the dead `seat9` and stripping its `uaccess` ACL.
+
+=== What Wolf checks
+
+A request comes from an app in a container, so Wolf treats it as untrusted:
+
+* The socket is per session and mounted into one container only. The caller's session is never read from
+  the request: a body that names another session is ignored, and a container that was not given the socket
+  cannot reach it. The socket file is owned by the user the app runs as, mode `0600`, and is created with
+  no group or other access. If Wolf cannot give it to that user (a user namespace that does not map it,
+  say) it falls back to mode `0666`, which any user inside that one container, and anything on the host
+  that can see the state folder, can then connect to. Wolf logs a warning when that happens. The
+  `0600` mode also assumes the app's user id is the same in Wolf's and the container's view.
+* A device is claimed by the first session to name it. The check that the device is a shim-made virtual
+  one cannot tell which container created it, so in the short window between an app creating a device
+  and plugging it, another opted-in session that names the same `input<N>` first receives its nodes
+  and the owner is refused (409). Only apps that were opted in can try this.
+* `sysfs_name` must match `input<N>`. It is resolved through `/sys/class/input` and the result must be a
+  direct child of `/sys/devices/virtual/input` that carries the shim's `phys` marker. A path, a name that
+  climbs out of the tree and real hardware are all refused.
+* A device can be held by one session at a time, and only the session that plugged it can unplug it.
+* Requests are bounded: the head is at most 4 KiB, the body at most 256 bytes, a connection gets five
+  seconds, and a session may have a few connections open at once. Only the two requests above are served.
+
+=== Lifecycle and host setup
+
+A session's socket is removed when the session ends, and any left behind by a Wolf that died are removed
+when Wolf starts. If Wolf restarts while an app keeps running, that app's socket is gone: its shim gets a
+connection error (logged, never fatal) and its devices are not plugged until the app is restarted.
+
+On a host with SELinux the shim libraries and the runtime sockets live under the state folder, which the
+container must be allowed to read: label it `container_file_t` (or whatever type your policy gives to
+container content), or the app cannot load the shim.
+
+=== The remaining limit
+
+That covers devices the shim knows about. A process in the container still holds the real `/dev/uinput`
+and can create a device by some other route, without the shim and without the `phys` marker, so the
+marker is advisory and the container is not isolated from the host's input stack. Enable `WOLF_FAKE_UINPUT`
+only for apps you would otherwise hand `/dev/uinput`. The fully isolated alternative, never exposing the
+real device and emulating `uinput` end to end (e.g. over CUSE), is heavier; this change trades that for a
+small, dependency-free implementation.
