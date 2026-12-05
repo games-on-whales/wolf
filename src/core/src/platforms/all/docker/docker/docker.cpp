@@ -170,13 +170,15 @@ std::vector<Container> DockerAPI::get_containers(bool all) const {
     auto raw_msg = req(conn.value().get(), GET, url);
     if (raw_msg && raw_msg->first == 200) {
       auto json = parse_json(raw_msg->second);
-      auto containers = json::value_to<std::vector<json::value>>(json);
-      return containers                                                            //
-             | ranges::views::transform([this](const json::value &container) {     //
-                 auto id = container.at("Id").as_string();                         //
-                 return get_by_id(std::string_view{id.data(), id.size()}).value(); //
-               })                                                                  //
-             | ranges::to_vector;                                                  //
+      std::vector<Container> containers;
+      for (const auto &listed : json::value_to<std::vector<json::value>>(json)) {
+        auto id = listed.at("Id").as_string();
+        // A container can be removed between the list and this inspect: skip it
+        if (auto container = get_by_id(std::string_view{id.data(), id.size()})) {
+          containers.push_back(container.value());
+        }
+      }
+      return containers;
     } else if (raw_msg) {
       logs::log(logs::warning, "[CURL] error {} - {}", raw_msg->first, raw_msg->second);
     }

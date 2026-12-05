@@ -4,11 +4,17 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <catch2/matchers/catch_matchers_vector.hpp>
 #include <core/docker.hpp>
+#include <cstring>
 #include <docker/json_formatters.hpp>
+#include <filesystem>
 #include <rfl/toml.hpp>
 #include <runners/docker.hpp>
 #include <state/config.hpp>
 #include <state/serialised_config.hpp>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <thread>
+#include <unistd.h>
 
 using Catch::Matchers::Contains;
 using Catch::Matchers::Equals;
@@ -127,6 +133,46 @@ TEST_CASE("Docker create detects container name conflicts", "[DOCKER]") {
 
   REQUIRE(!docker::is_container_name_conflict_response(500, R"({"message":"storage backend failed"})"));
   REQUIRE(!docker::is_container_name_conflict_response(404, R"({"message":"No such image"})"));
+}
+
+TEST_CASE("Docker get_containers skips a container removed after the list", "[DOCKER]") {
+  // A fake daemon that lists one container and answers its inspect with 404, as Docker does
+  // when the container is removed between the two requests
+  auto socket_path = (std::filesystem::temp_directory_path() / "wolf-test-docker.sock").string();
+  std::filesystem::remove(socket_path);
+  int server = socket(AF_UNIX, SOCK_STREAM, 0);
+  sockaddr_un addr{.sun_family = AF_UNIX};
+  std::strncpy(addr.sun_path, socket_path.c_str(), sizeof(addr.sun_path) - 1);
+  REQUIRE(bind(server, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) == 0);
+  REQUIRE(listen(server, 4) == 0);
+
+  std::thread daemon([server]() {
+    for (int i = 0; i < 3; i++) { // version, list, inspect
+      int client = accept(server, nullptr, nullptr);
+      std::string request(4096, '\0');
+      request.resize(std::max<ssize_t>(read(client, request.data(), request.size()), 0));
+      std::string status = "200 OK", body = R"({"ApiVersion":"1.43"})";
+      if (request.find("/containers/json") != std::string::npos) {
+        body = R"([{"Id":"removed"}])";
+      } else if (request.find("/containers/removed/json") != std::string::npos) {
+        status = "404 Not Found";
+        body = R"({"message":"No such container: removed"})";
+      }
+      auto response = "HTTP/1.1 " + status +
+                      "\r\nContent-Type: application/json\r\nContent-Length: " + std::to_string(body.size()) +
+                      "\r\nConnection: close\r\n\r\n" + body;
+      [[maybe_unused]] auto written = write(client, response.data(), response.size());
+      close(client);
+    }
+  });
+
+  std::vector<docker::Container> containers;
+  docker::DockerAPI docker_api(socket_path);
+  CHECK_NOTHROW(containers = docker_api.get_containers());
+  daemon.join();
+  close(server);
+  std::filesystem::remove(socket_path);
+  REQUIRE(containers.empty());
 }
 
 TEST_CASE("Parse nulls in json reply", "[DOCKER]") {
