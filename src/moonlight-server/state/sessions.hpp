@@ -30,6 +30,15 @@ inline std::optional<events::StreamSession> get_session_by_id(const immer::vecto
   }
 }
 
+/**
+ * Session IDs arrive as strings from the API: a malformed one is a session that doesn't exist
+ */
+inline std::optional<events::StreamSession> get_session_by_id(const immer::vector<events::StreamSession> &sessions,
+                                                              std::string_view id) {
+  auto parsed_id = utils::parse_id(id);
+  return parsed_id ? get_session_by_id(sessions, *parsed_id) : std::nullopt;
+}
+
 inline std::optional<events::StreamSession> get_session_by_client(const immer::vector<events::StreamSession> &sessions,
                                                                   const wolf::config::PairedClient &client) {
   auto client_id = get_client_id(client);
