@@ -41,7 +41,7 @@ template <typename Fn> state::ProfilesList with_moonlight_apps(const state::Prof
                                .name = profile->name,
                                .icon_png_path = profile->icon_png_path,
                                .pin = profile->pin,
-                               .apps = std::make_shared<immer::atom<AppList>>(fn(profile->apps->load()))});
+                               .apps = std::make_shared<immer::atom<AppList>>(fn(profile->apps->load().get()))});
          }) |
          ranges::to<state::ProfilesList>();
 }

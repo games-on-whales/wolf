@@ -317,7 +317,7 @@ TEST_CASE("APPs APIs keep memory unchanged when saving fails", "[API]") {
 
   auto moonlight_profile = state::get_moonlight_profile(config);
   REQUIRE(moonlight_profile);
-  auto apps_before = moonlight_profile.value()->apps->load();
+  auto apps_before = moonlight_profile.value()->apps->load().get();
   REQUIRE(apps_before.size() == 2);
 
   auto app = rfl::Reflector<wolf::core::events::App>::ReflType{
@@ -341,7 +341,7 @@ TEST_CASE("APPs APIs keep memory unchanged when saving fails", "[API]") {
   REQUIRE(response->first == 500);
 
   // Neither the old apps atom nor the current profile list changed
-  REQUIRE(moonlight_profile.value()->apps->load().size() == 2);
+  REQUIRE(moonlight_profile.value()->apps->load().get().size() == 2);
   response = req(curl.get(), HTTPMethod::GET, "http://localhost/api/v1/apps");
   REQUIRE(response);
   auto apps = rfl::json::read<AppListResponse>(response->second).value();
