@@ -9,6 +9,7 @@ RUN dnf install -y --exclude=mesa-vulkan-drivers \
     curl \
     ca-certificates \
     ninja-build \
+    make \
     cmake \
     pkg-config \
     ccache \
@@ -56,23 +57,18 @@ COPY . /wolf/
 WORKDIR /wolf
 
 ENV CCACHE_DIR=/cache/ccache
-ENV CMAKE_BUILD_DIR=/cache/cmake-build
+# The Makefile is the single source of truth for build/test commands (shared
+# with CI and the Nix devShell). Image-specific knobs only: static link,
+# no test suite, statically linked Boost and a clang-only warning suppression.
 RUN --mount=type=cache,target=/cache/ccache \
-    cmake -B$CMAKE_BUILD_DIR \
-    -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-    -DCMAKE_CXX_STANDARD=20 \
-    -DCMAKE_CXX_EXTENSIONS=OFF \
-    -DCMAKE_CXX_FLAGS="-Wno-missing-template-arg-list-after-template-kw" \
-    -DBUILD_SHARED_LIBS=OFF \
-    -DBoost_USE_STATIC_LIBS=ON \
-    -DBUILD_FAKE_UDEV_CLI=ON \
-    -DBUILD_TESTING=OFF \
-    -G Ninja && \
-    ninja -C $CMAKE_BUILD_DIR wolf && \
-    ninja -C $CMAKE_BUILD_DIR fake-udev && \
+    make build BUILD_DIR=/cache/cmake-build \
+      SHARED=OFF TESTING=OFF \
+      FAKE_UDEV_STATIC=ON \
+      CXX_FLAGS="-Wno-missing-template-arg-list-after-template-kw" \
+      CMAKE_ARGS="-DBoost_USE_STATIC_LIBS=ON" && \
     # We have to copy out the built executables because this will only be available inside the buildkit cache
-    cp $CMAKE_BUILD_DIR/src/moonlight-server/wolf /wolf/wolf && \
-    cp $CMAKE_BUILD_DIR/src/fake-udev/fake-udev /wolf/fake-udev
+    cp /cache/cmake-build/src/moonlight-server/wolf /wolf/wolf && \
+    cp /cache/cmake-build/src/fake-udev/fake-udev /wolf/fake-udev
 
 ########################################################
 FROM $BASE_IMAGE AS runner

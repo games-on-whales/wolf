@@ -1,0 +1,36 @@
+name: Nix flake check
+
+# Eval-only sanity check of the Nix dev environment (flake.nix provides the
+# patched GStreamer stack, gst-wayland-display and the devShell). No builds:
+# `--no-build` only evaluates every output, so this stays fast and cheap.
+
+on:
+  push:
+    paths:
+      - 'flake.nix'
+      - 'flake.lock'
+      - '.github/workflows/nix-flake-check.yml'
+  pull_request:
+    paths:
+      - 'flake.nix'
+      - 'flake.lock'
+      - '.github/workflows/nix-flake-check.yml'
+  workflow_dispatch:
+
+jobs:
+  flake-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@v16
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Flake check (eval only)
+        run: nix flake check --no-build
+
+      - name: Flake metadata
+        run: nix flake show

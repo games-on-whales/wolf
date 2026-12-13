@@ -34,7 +34,11 @@ inline void tag_invoke(value_from_tag, value &jv, const std::vector<docker::Port
 }
 
 inline void tag_invoke(value_from_tag, value &jv, const docker::MountPoint &mount) {
-  jv = fmt::format("{}:{}:{}", mount.source, mount.destination, mount.mode);
+  // Bind syntax is "source:dest[:mode]". Docker tolerates a trailing colon
+  // with an empty mode ("src:dst:"), but Podman's compat API rejects the empty
+  // option ("invalid option type \"\""), so only append a non-empty mode.
+  jv = mount.mode.empty() ? fmt::format("{}:{}", mount.source, mount.destination)
+                          : fmt::format("{}:{}:{}", mount.source, mount.destination, mount.mode);
 }
 
 inline docker::MountPoint tag_invoke(value_to_tag<docker::MountPoint>, value const &jv) {

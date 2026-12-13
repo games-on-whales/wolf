@@ -15,6 +15,9 @@ if (CMAKE_PROJECT_NAME STREQUAL PROJECT_NAME)
 
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+    # Used by clangd (ex: Zed https://zed.dev/docs/languages/cpp)
+    set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
     # Let's ensure -std=c++xx instead of -std=g++xx
     set(CMAKE_CXX_EXTENSIONS OFF)
 
