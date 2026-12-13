@@ -19,8 +19,9 @@ CXX_FLAGS    ?=
 SHARED ?= ON
 
 # Catch2 test suite. CI keeps these on, docker/wolf.Dockerfile builds the image
-# without tests (TESTING=OFF goes with TEST_* too).
-BUILD_TESTING      ?= ON
+# without tests (TESTING=OFF goes with TEST_* too): the .dockerignore allow-list
+# keeps tests/ out of the build context, so enabling them there breaks configure.
+TESTING            ?= ON
 CATCH_DEVELOPMENT_BUILD ?= ON
 TEST_VIRTUAL_INPUT ?= ON
 TEST_DOCKER        ?= ON
@@ -49,7 +50,7 @@ CMAKE_ARGS_ALL := \
 	-DCMAKE_CXX_STANDARD=$(CXX_STANDARD) \
 	-DCMAKE_CXX_EXTENSIONS=OFF \
 	-DBUILD_SHARED_LIBS=$(SHARED) \
-	-DBUILD_TESTING=$(BUILD_TESTING) \
+	-DBUILD_TESTING=$(TESTING) \
 	-DCATCH_DEVELOPMENT_BUILD=$(CATCH_DEVELOPMENT_BUILD) \
 	-DTEST_VIRTUAL_INPUT=$(TEST_VIRTUAL_INPUT) \
 	-DTEST_DOCKER=$(TEST_DOCKER) \
@@ -83,7 +84,19 @@ else
   WOLFTESTS_ARGS := --reporter JUnit::out=$(JUNIT) --reporter console::out=-::colour-mode=ansi
 endif
 
-.PHONY: help configure build test test-build run clean
+# ---- docker image builds ---------------------------------------------------
+# `docker` builds only the final wolf stage on top of the published base images
+# (ghcr cache); `docker-full` rebuilds every Dockerfile from scratch, chaining
+# local tags: gpu-drivers -> gstreamer -> wolf. Works with docker or podman.
+ENGINE     ?= docker
+REGISTRY   ?= ghcr.io/games-on-whales
+IMAGE_TAG  ?= wolf:dev
+GPU_DRIVERS_VERSION ?= 2026.11
+GSTREAMER_VERSION   ?= 1.28.4
+# scratch prefix for locally built base images
+LOCAL_BASE ?= wolf-dev
+
+.PHONY: help configure build test test-build run clean docker docker-full
 
 help: ## Show this help
 	@printf 'usage: make <target> [VAR=value ...]\n\n'
@@ -117,3 +130,19 @@ run: build ## Run wolf
 
 clean: ## Remove the build dir
 	rm -rf $(BUILD_DIR)
+
+docker: ## Build the wolf image on top of the published base images
+	$(ENGINE) build -f docker/wolf.Dockerfile \
+	  --build-arg BASE_IMAGE=$(REGISTRY)/gstreamer:$(GSTREAMER_VERSION) \
+	  -t $(IMAGE_TAG) .
+
+docker-full: ## Rebuild the whole chain from scratch: gpu-drivers -> gstreamer -> wolf
+	$(ENGINE) build -f docker/gpu-drivers.Dockerfile \
+	  -t $(LOCAL_BASE)/gpu-drivers:$(GPU_DRIVERS_VERSION) docker/
+	$(ENGINE) build -f docker/gstreamer.Dockerfile \
+	  --build-arg GSTREAMER_VERSION=$(GSTREAMER_VERSION) \
+	  --build-arg BASE_IMAGE=$(LOCAL_BASE)/gpu-drivers:$(GPU_DRIVERS_VERSION) \
+	  -t $(LOCAL_BASE)/gstreamer:$(GSTREAMER_VERSION) docker/
+	$(ENGINE) build -f docker/wolf.Dockerfile \
+	  --build-arg BASE_IMAGE=$(LOCAL_BASE)/gstreamer:$(GSTREAMER_VERSION) \
+	  -t $(IMAGE_TAG) .
