@@ -2,7 +2,7 @@ R"for_c++_include(
 # The name that will be displayed in Moonlight
 hostname = "Wolf"
 # The version of this config file
-config_version = 7
+config_version = 8
 # A list of paired clients that will be allowed to stream
 paired_clients = []
 
@@ -370,10 +370,26 @@ vapostproc add-borders=true !
 video/x-raw(memory:VAMemory), format=NV12, width={width}, height={height}, pixel-aspect-ratio=1/1\
 """
 
+[gstreamer.video.defaults.vulkan]
+# The Vulkan encoders have no non-zero-copy path: waylanddisplaysrc (vulkan=true) does
+# the scaling and the RGBA to NV12 conversion, so the encoder is linked directly.
+video_params_zero_copy = """
+video/x-raw(memory:VulkanImage), format=NV12, width={width}, height={height}, pixel-aspect-ratio=1/1\
+"""
+
 ######################
 # HEVC encoders
 # Order here matters: Wolf will try them in order and pick the first one that's not failing
 ###
+[[gstreamer.video.hevc_encoders]]
+plugin_name = "vulkan"
+check_elements = ["vulkanh265enc"]
+encoder_pipeline = """
+vulkanh265enc aud=false b-frames=0 num-ref-frames=1 rate-control=cbr bitrate={bitrate} min-qp=20 idr-period=1024 !
+h265parse !
+video/x-h265, profile=main, stream-format=byte-stream\
+"""
+
 [[gstreamer.video.hevc_encoders]]
 plugin_name = "nvcodec"
 check_elements = ["nvh265enc", "cudaconvertscale", "cudaupload"]
@@ -437,6 +453,15 @@ video/x-h265, profile=main, stream-format=byte-stream\
 # Order here matters: Wolf will try them in order and pick the first one that's not failing
 ###
 [[gstreamer.video.h264_encoders]]
+plugin_name = "vulkan"
+check_elements = ["vulkanh264enc"]
+encoder_pipeline = """
+vulkanh264enc aud=false b-frames=0 num-ref-frames=1 rate-control=cbr bitrate={bitrate} min-qp=20 idr-period=1024 !
+h264parse !
+video/x-h264, profile=main, stream-format=byte-stream\
+"""
+
+[[gstreamer.video.h264_encoders]]
 plugin_name = "nvcodec"
 check_elements = ["nvh264enc", "cudaconvertscale", "cudaupload"]
 encoder_pipeline = """
@@ -485,6 +510,14 @@ video/x-h264, profile=high, stream-format=byte-stream\
 ##############
 # AV1 encoders
 ###
+[[gstreamer.video.av1_encoders]]
+plugin_name = "vulkan"
+check_elements = ["vulkanav1enc"]
+encoder_pipeline = """
+vulkanav1enc rate-control=cbr bitrate={bitrate} min-qp=20 idr-period=1024 num-ref-frames=1 !
+av1parse !
+video/x-av1, stream-format=obu-stream, alignment=frame, profile=main\
+"""
 [[gstreamer.video.av1_encoders]]
 plugin_name = "nvcodec"
 check_elements = ["nvav1enc", "cudaconvertscale", "cudaupload"]

@@ -211,41 +211,25 @@ jobs:
           sudo chmod 0666 /dev/uinput /dev/uhid
           ls -l /dev/uinput /dev/uhid
 
-      - name: Configure build
+      - name: Build and run tests
+        # The Makefile is the single source of truth for build/test commands
+        # (shared with docker/wolf.Dockerfile and the Nix devShell).
+        # Note: $GITHUB_WORKSPACE is distinct from ${{runner.workspace}}.
         working-directory: ${{runner.workspace}}
         env:
           CXX: ${{matrix.cxx}}
-        # Note: $GITHUB_WORKSPACE is distinct from ${{runner.workspace}}.
-        run: |
-          cmake -Bbuild \
-                -H$GITHUB_WORKSPACE \
-                -DCMAKE_BUILD_TYPE=Release \
-                -DCMAKE_CXX_STANDARD=${{ matrix.std }} \
-                -DCMAKE_CXX_EXTENSIONS=OFF \
-                -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-                -DCMAKE_C_COMPILER_LAUNCHER=ccache \
-                -DBUILD_SHARED_LIBS=${{ matrix.shared }} \
-                -DCATCH_DEVELOPMENT_BUILD=ON \
-                -DTEST_VIRTUAL_INPUT=${{ matrix.test_virtual_input }} \
-                -DTEST_DOCKER=${{ matrix.test_docker }} \
-                -DTEST_NVIDIA=${{ matrix.test_nvidia }} \
-                -DTEST_SDL=OFF \
-                -DTEST_EXCEPTIONS=${{ matrix.test_exceptions }} \
-                -G Ninja
-
-      - name: Build tests + lib
-        working-directory: ${{runner.workspace}}/build
-        run: ninja -j $(nproc) wolftests
-
-      - name: Run tests
-        working-directory: ${{runner.workspace}}/build/tests
-        env:
-          HOST_APPS_STATE_FOLDER: ${{runner.workspace}}
           GST_PLUGIN_PATH: ${{runner.workspace}}/libgstwaylanddisplay
-          XDG_RUNTIME_DIR: /tmp
-          RUST_BACKTRACE: FULL
-          RUST_LOG: FATAL
-        run: ./wolftests --reporter JUnit::out=${{runner.workspace}}/report.xml --reporter console::out=-::colour-mode=ansi
+        run: >-
+          make -C "$GITHUB_WORKSPACE" test
+          BUILD_DIR=${{ runner.workspace }}/build
+          BUILD_TYPE=Release
+          CXX_STANDARD=${{ matrix.std }}
+          SHARED=${{ matrix.shared }}
+          TEST_VIRTUAL_INPUT=${{ matrix.test_virtual_input }}
+          TEST_DOCKER=${{ matrix.test_docker }}
+          TEST_NVIDIA=${{ matrix.test_nvidia }}
+          TEST_EXCEPTIONS=${{ matrix.test_exceptions }}
+          JUNIT=${{ runner.workspace }}/report.xml
 
       - name: Test Report
         uses: dorny/test-reporter@v3

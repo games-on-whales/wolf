@@ -44,9 +44,12 @@ TEST_CASE("Wayland virtual inputs", "[WAYLAND]") {
   w_display_create_window(*w_objects);
   wl_display_roundtrip(wd.get());
 
-  { // simulate the window being displayed
-    std::this_thread::sleep_for(std::chrono::milliseconds(1000 / FPS));
-    commit_frame(w_objects.get());
+  { // Wait for the compositor's initial configure instead of racing a timer:
+    // attaching a buffer before the configure is acked is a protocol error
+    // (the compositor would drop the client connection), and configure timing
+    // varies with the render-node backend. The listener acks the configure and
+    // commits the first frame; we only roundtrip to sync up afterwards.
+    REQUIRE(w_wait_for_configure(wd.get(), w_objects.get()));
     wl_display_roundtrip(wd.get());
   }
 

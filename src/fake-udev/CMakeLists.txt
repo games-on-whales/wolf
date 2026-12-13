@@ -1,4 +1,5 @@
 option(BUILD_FAKE_UDEV_CLI "Build fake-udev CLI executable" ON)
+option(FAKE_UDEV_STATIC "Statically link the fake-udev CLI (portable binary; needs static libc, e.g. glibc-static)" ON)
 if (BUILD_FAKE_UDEV_CLI)
     message(STATUS "Building fake-udev CLI tool")
 
@@ -13,6 +14,10 @@ if (BUILD_FAKE_UDEV_CLI)
 
     # Executable
     add_executable(fake-udev fake-udev-cli.cpp)
-    target_link_libraries(fake-udev fake-udev::lib -static)
+    if (FAKE_UDEV_STATIC)
+        target_link_libraries(fake-udev fake-udev::lib -static)
+    else ()
+        target_link_libraries(fake-udev fake-udev::lib)
+    endif ()
     target_compile_features(fake-udev PRIVATE cxx_std_17)
 endif ()
