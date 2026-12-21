@@ -156,8 +156,24 @@ GRUB_CMDLINE_LINUX_DEFAULT="quiet nvidia-drm.modeset=1"
 Then `sudo update-grub` and *reboot*.
 ====
 
+Nvidia::
++
 --
-Nvidia (Manual)::
+
+Unfortunately, on Nvidia, things are a little bit more complex..
+
+Make sure that your driver version is `>= 530.30.02`
+
+Wolf needs the Nvidia driver files available in a Docker volume (`nvidia-driver-vol`). There are two ways to manage that volume:
+
+* *Manual*: you build the driver image and populate the volume yourself. Simple, but you have to *manually re-create the volume every time you update the drivers*.
+* *Automated (docker compose)*: a small init container checks the host driver version on every start and rebuilds the volume only when it is out of date.
+
+Pick one of the two methods below, then continue with the shared steps that follow.
+
+[tabs]
+=====
+Manual::
 +
 --
 
@@ -165,10 +181,6 @@ Nvidia (Manual)::
 ====
 The downside of this method is that you have to manually re-create the Nvidia driver volume every time you update the drivers.
 ====
-
-Unfortunately, on Nvidia, things are a little bit more complex..
-
-Make sure that your driver version is `>= 530.30.02`
 
 First, let's build an additional docker image that will contain the Nvidia driver files:
 
@@ -179,7 +191,7 @@ curl https://raw.githubusercontent.com/games-on-whales/gow/master/images/nvidia-
 
 This will create `gow/nvidia-driver:latest` locally.
 
-Unfortunately, docker doesn't seem to support directly mounting images, but you can https://docs.docker.com/storage/volumes/#populate-a-volume-using-a-container[pre-polulate volumes] by running:
+Unfortunately, docker doesn't seem to support directly mounting images, but you can https://docs.docker.com/storage/volumes/#populate-a-volume-using-a-container[pre-populate volumes] by running:
 
 [source,bash]
 ....
@@ -198,6 +210,86 @@ docker volume ls | grep nvidia-driver
 
 local     nvidia-driver-vol
 ....
+--
+
+Automated (docker compose)::
++
+--
+
+[NOTE]
+====
+This method is only available when running Wolf with docker compose. If you use the Docker CLI, follow the *Manual* tab instead.
+====
+
+Instead of building and populating the volume by hand, you can add a one-shot init container that compares the host driver version with the version stored in the volume and rebuilds the volume only if they differ. Wolf is started only after the init container has completed successfully, so if the driver volume build fails, Wolf will not start.
+
+Create a `nv-driver` sub-directory in the same place as your `docker-compose.yml`, and create the following two files inside it.
+
+.`nv-driver/Dockerfile.nv-driver`
+[source,dockerfile]
+....
+FROM ubuntu:22.04
+COPY nv-driver.sh /nv-driver.sh
+RUN chmod +x /nv-driver.sh
+ENTRYPOINT ["/nv-driver.sh"]
+....
+
+.`nv-driver/nv-driver.sh`
+[source,bash]
+....
+#!/bin/sh
+set -eu
+
+
+HOST_VERSION=$(cat /sys/module/nvidia/version)
+VOL_VERSION=""
+VOL_LIB=$(find /usr/nvidia/lib -maxdepth 1 -type f -name 'libnvidia-ml.so.*' 2>/dev/null | head -n 1)
+
+if [ -n "$VOL_LIB" ]; then
+    VOL_VERSION=$(basename "$VOL_LIB" | sed 's/^libnvidia-ml\.so\.//')
+fi
+
+echo "Host driver version:   $HOST_VERSION"
+echo "Volume driver version: $VOL_VERSION"
+
+if [ "$HOST_VERSION" = "$VOL_VERSION" ]; then
+    echo "Driver volume is up to date, nothing to do."
+    exit 0
+fi
+
+echo "System kernel module and container driver versions differ, rebuilding the driver volume."
+
+rm -rf /usr/nvidia/*
+
+apt-get update -y
+apt-get install -y --no-install-recommends curl ca-certificates kmod pkg-config libglvnd-dev vulkan-tools
+
+echo "Downloading NVIDIA driver package..."
+curl -LO "https://download.nvidia.com/XFree86/Linux-x86_64/${HOST_VERSION}/NVIDIA-Linux-x86_64-${HOST_VERSION}.run"
+chmod +x "NVIDIA-Linux-x86_64-${HOST_VERSION}.run"
+
+./"NVIDIA-Linux-x86_64-${HOST_VERSION}.run" \
+    --silent -z --skip-depmod --skip-module-unload --no-nvidia-modprobe \
+    --no-kernel-modules --no-kernel-module-source \
+    --opengl-prefix=/usr/nvidia --wine-prefix=/usr/nvidia \
+    --utility-prefix=/usr/nvidia --utility-libdir=lib \
+    --compat32-prefix=/usr/nvidia --compat32-libdir=lib32 \
+    --egl-external-platform-config-path=/usr/nvidia/share/egl/egl_external_platform.d \
+    --glvnd-egl-config-path=/usr/nvidia/share/glvnd/egl_vendor.d \
+    --no-distro-scripts
+
+mkdir -p /usr/nvidia/share/vulkan/icd.d
+cp /etc/vulkan/icd.d/nvidia_icd.json /usr/nvidia/share/vulkan/icd.d/nvidia_icd.json
+
+rm -f "NVIDIA-Linux-x86_64-${HOST_VERSION}.run"
+
+echo "Driver volume (re)built to version $HOST_VERSION"
+exit 0
+....
+
+The `nvidia-driver-init` service and the `depends_on` entry for Wolf are shown in the docker compose example further below.
+--
+=====
 
 One last final check: we have to make sure that the `nvidia-drm` module has been loaded and that the module is loaded with the flag `modeset=1`.
 
@@ -224,6 +316,11 @@ For more options or details, you can see https://wiki.archlinux.org/title/Kernel
 ====
 
 You can now finally start the container; Docker CLI:
+
+[NOTE]
+====
+The Docker CLI example assumes you followed the *Manual* method above, as it mounts the pre-populated `nvidia-driver-vol` volume.
+====
 
 [source,bash]
 ....
@@ -252,6 +349,11 @@ docker run \
 
 Docker compose:
 
+[tabs]
+=====
+Manual::
++
+--
 [source,yaml]
 ....
 version: "3"
@@ -286,6 +388,63 @@ volumes:
   nvidia-driver-vol:
     external: true
 ....
+--
+
+Automated::
++
+--
+This adds the `nvidia-driver-init` service (built from the `nv-driver` directory created earlier) and makes Wolf wait for it to complete successfully. The init container runs on every `docker compose up`; if the driver volume is already up to date it exits immediately, otherwise it rebuilds the volume first. If the build fails, Wolf will not start.
+
+Note that the volume is now managed by docker compose, so it is *not* declared as `external`, and you do not need to create it beforehand.
+
+[source,yaml]
+....
+version: "3"
+services:
+  nvidia-driver-init:
+    container_name: nvidia-driver-init
+    image: nvidia-driver-init
+    build:
+      context: ./nv-driver
+      dockerfile: Dockerfile.nv-driver
+    volumes:
+      - nvidia-driver-vol:/usr/nvidia
+    restart: "no"
+
+  wolf:
+    image: ghcr.io/games-on-whales/wolf:stable
+    depends_on:
+      nvidia-driver-init:
+        condition: service_completed_successfully
+    environment:
+      - NVIDIA_DRIVER_VOLUME_NAME=nvidia-driver-vol
+    volumes:
+      - /etc/wolf/:/etc/wolf:rw
+      - /var/run/docker.sock:/var/run/docker.sock:rw
+      - /dev/:/dev/:rw
+      - /run/udev:/run/udev:rw
+      - nvidia-driver-vol:/usr/nvidia:rw
+    devices:
+      - /dev/dri
+      - /dev/uinput
+      - /dev/uhid
+      - /dev/nvidia-uvm
+      - /dev/nvidia-uvm-tools
+      - /dev/nvidia-caps/nvidia-cap1
+      - /dev/nvidia-caps/nvidia-cap2
+      - /dev/nvidiactl
+      - /dev/nvidia0
+      - /dev/nvidia-modeset
+    device_cgroup_rules:
+      - 'c 13:* rmw'
+    network_mode: host
+    restart: unless-stopped
+
+volumes:
+  nvidia-driver-vol:
+....
+--
+=====
 
 If you are missing any of the `/dev/nvidia*` devices you might also need to initialise them using:
 
@@ -357,11 +516,12 @@ paste the following content to the file:
 ```
 # create necessary NVIDIA device files in /dev/*
 KERNEL=="nvidia", RUN+="/bin/bash -c '/usr/bin/nvidia-smi -L && /bin/chmod 0666 /dev/nvidia*'"
-KERNEL=="nvidia_uvm", RUN+="/bin/bash -c '/usr/bin/nvidia-modprobe -c0 -u && /bin/chmod 0666 /dev/nvidia-uvm*'"
+KERNEL=="nvidia_uvm", RUN+="/bin/bash -c '/usr/bin/nvidia-modprobe -c0 -u -m && /bin/chmod 0666 /dev/nvidia-uvm*'"
 ```
 
 `reboot` you host and try running `ls -l /dev/nvidia*` again.
 ====
+--
 
 --
 WSL2::
