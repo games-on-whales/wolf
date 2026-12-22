@@ -330,6 +330,16 @@ TEST_CASE("uinput - joypad", "[UINPUT]") {
     REQUIRE(session.joypads->load()->size() == 1);
     REQUIRE(dev_nodes.size() >= 2);
 
+    for (const auto &node : dev_nodes) {
+      if (std::filesystem::path(node).filename().string().find("event") != 0) {
+        continue;
+      }
+      libevdev_ptr device(libevdev_new(), ::libevdev_free);
+      link_devnode(device.get(), node);
+      REQUIRE_THAT(libevdev_get_name(device.get()), Equals("Microsoft X-Box One pad"));
+      REQUIRE_THAT(libevdev_get_phys(device.get()), Equals("wolf/xbox"));
+    }
+
     // TODO: test pressing buttons
 
     { // UDEV

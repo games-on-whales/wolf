@@ -149,8 +149,8 @@ a client + controller are connected:
 sudo ./scripts/wolf-input-diag.sh host
 ....
 
-It lists every `Wolf …` virtual device on the host and flags any that a non-root
-user can read, plus any device name not covered by your rules file. Any line
+It finds Wolf devices by their name or the Xbox controller's `wolf/xbox` physical-path marker.
+It flags any that a non-root user can read, plus any identity not covered by your rules file. Any line
 marked `LEAK` is reachable by the host desktop.
 
 To fix it, (re)install the rules from the
@@ -164,11 +164,16 @@ sudo udevadm control --reload-rules && sudo udevadm trigger
 
 [TIP]
 ====
-The bundled rules match every Wolf device by the `Wolf *virtual*` name glob, so
-they keep working even if a controller's exact product name changes. If you
-maintain your own rules, prefer the glob over hard-coded names — an out-of-date
-name (e.g. `Wolf PS5 (virtual) pad` after it was renamed to
-`Wolf DualSense (virtual) pad`) silently stops isolating that device.
+The Xbox controller uses the standard name `Microsoft X-Box One pad` for compatibility
+with games that select controller mappings by name. Its isolation rule matches
+`ATTRS{phys}=="wolf/xbox"`. Other controllers and older Wolf devices retain the
+`Wolf *virtual*` name rules.
+
+Before running a Wolf version with the standard Xbox name, install the updated
+`85-wolf.rules` on the host and reload the rules. Updating the container image does
+not update the host rules. Reconnect the session to recreate existing controllers.
+If you maintain custom rules or scripts, recognise the Xbox physical-path marker
+instead of relying on a `Wolf` prefix in its name.
 ====
 
 == Recreating the Nvidia Driver Volume
