@@ -10,7 +10,7 @@
     # Single source of truth for the GStreamer patch chain; the rev is pinned
     # like docker/gstreamer.Dockerfile ARG GST_WAYLAND_COMMIT.
     gst-wayland-display-src = {
-      url = "github:games-on-whales/gst-wayland-display/a4148c1";
+      url = "github:games-on-whales/gst-wayland-display/bad0b4db9c7ebb5f1bea71ddae7edd26c7691561";
       flake = false;
     };
   };
@@ -32,7 +32,7 @@
       # ---- pins, mirroring the Dockerfiles --------------------------------
       gstVersion = "1.28.4"; # docker/gstreamer.Dockerfile ARG GSTREAMER_VERSION
       rustVersion = "1.96.0"; # docker/wolf.Dockerfile ARG RUST_VERSION
-      gstWdRev = "a4148c1"; # docker/wolf.Dockerfile / gstreamer.Dockerfile GST_WAYLAND_COMMIT
+      gstWdRev = "bad0b4d"; # docker/wolf.Dockerfile / gstreamer.Dockerfile GST_WAYLAND_COMMIT
       gstInterpipeRev =
         "0c454917cb3cf4f2b2f2729f5f72a4dee072c7c9"; # docker/gstreamer.Dockerfile ARG GST_INTERPIPE_REV
     in

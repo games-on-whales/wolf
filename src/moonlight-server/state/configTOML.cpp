@@ -143,9 +143,9 @@ std::string generate_app_id(const BaseApp &app) {
 }
 
 /* Video params for apps that don't run the virtual compositor while the Vulkan
- * encoders are selected: their zero-copy params are bare caps over
- * memory:VulkanImage, which a CPU-generated source can neither parse next to
- * its own caps filter nor negotiate from system memory. videoconvertscale
+ * encoders are selected: their zero-copy params start with vulkanscale over caps on
+ * memory:VulkanImage, which a CPU-generated source can neither parse next to its
+ * own caps filter nor negotiate from system memory. videoconvertscale
  * adapts the format and the session resolution in the raw domain and
  * vulkanupload allocates the joint multi-planar NV12 image with
  * VIDEO_ENCODE_SRC usage the Vulkan encoders require (it honors their
@@ -184,9 +184,9 @@ parse_apps(const std::vector<BaseApp> &apps,
         auto app_audio_settings = app.audio.value_or(default_audio_settings);
 
         /* Apps that don't run the virtual compositor feed their own (CPU generated)
-         * frames into the encoder. The Vulkan zero-copy params are bare caps over
-         * memory:VulkanImage, which such a source can neither parse next to its own
-         * caps filter nor negotiate from system memory: bridge them with
+         * frames into the encoder. The Vulkan zero-copy params start with vulkanscale
+         * over caps on memory:VulkanImage, which such a source can neither parse next
+         * to its own caps filter nor negotiate from system memory: bridge them with
          * videoconvertscale + vulkanupload, which allocates the joint multi-planar
          * NV12 image with VIDEO_ENCODE_SRC usage the Vulkan encoders require. An
          * explicit per-app video_params override still wins. */
@@ -316,8 +316,9 @@ Config load_or_default(const std::string &source,
     use_zero_copy = false;
   }
 
-  /* The Vulkan encoders only have a zero-copy path in Wolf: waylanddisplaysrc does the
-   * scaling and the RGBA to NV12 conversion, so there is no conversion segment to fall
+  /* The Vulkan encoders only have a zero-copy path in Wolf: waylanddisplaysrc does
+   * the RGBA to NV12 conversion and vulkanscale resizes the frame on the GPU when it
+   * doesn't match the client's resolution, so there is no conversion segment to fall
    * back to. Without zero copy, drop them so CUDA/VA take over. */
   if (!use_zero_copy) {
     logs::log(logs::info, "Zero copy disabled: skipping the Vulkan encoders");

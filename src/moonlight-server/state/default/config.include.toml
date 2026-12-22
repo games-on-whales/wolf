@@ -372,8 +372,12 @@ video/x-raw(memory:VAMemory), format=NV12, width={width}, height={height}, pixel
 
 [gstreamer.video.defaults.vulkan]
 # The Vulkan encoders have no non-zero-copy path: waylanddisplaysrc (vulkan=true) does
-# the scaling and the RGBA to NV12 conversion, so the encoder is linked directly.
+# the RGBA to NV12 conversion, so the encoder is linked directly. vulkanscale resizes
+# the frame on the GPU when it doesn't match the client's resolution (co-op clients can
+# join a lobby at a different size); a frame already at the output size passes through
+# with no GPU work.
 video_params_zero_copy = """
+vulkanscale !
 video/x-raw(memory:VulkanImage), format=NV12, width={width}, height={height}, pixel-aspect-ratio=1/1\
 """
 
@@ -383,7 +387,7 @@ video/x-raw(memory:VulkanImage), format=NV12, width={width}, height={height}, pi
 ###
 [[gstreamer.video.hevc_encoders]]
 plugin_name = "vulkan"
-check_elements = ["vulkanh265enc"]
+check_elements = ["vulkanh265enc", "vulkanscale"]
 encoder_pipeline = """
 vulkanh265enc aud=false b-frames=0 num-ref-frames=1 rate-control=cbr bitrate={bitrate} min-qp=20 idr-period=1024 !
 h265parse !
@@ -454,7 +458,7 @@ video/x-h265, profile=main, stream-format=byte-stream\
 ###
 [[gstreamer.video.h264_encoders]]
 plugin_name = "vulkan"
-check_elements = ["vulkanh264enc"]
+check_elements = ["vulkanh264enc", "vulkanscale"]
 encoder_pipeline = """
 vulkanh264enc aud=false b-frames=0 num-ref-frames=1 rate-control=cbr bitrate={bitrate} min-qp=20 idr-period=1024 !
 h264parse !
@@ -512,7 +516,7 @@ video/x-h264, profile=high, stream-format=byte-stream\
 ###
 [[gstreamer.video.av1_encoders]]
 plugin_name = "vulkan"
-check_elements = ["vulkanav1enc"]
+check_elements = ["vulkanav1enc", "vulkanscale"]
 encoder_pipeline = """
 vulkanav1enc rate-control=cbr bitrate={bitrate} min-qp=20 idr-period=1024 num-ref-frames=1 !
 av1parse !
