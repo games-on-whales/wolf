@@ -622,11 +622,24 @@ void controller_arrival(const CONTROLLER_ARRIVAL_PACKET &pkt,
                         events::StreamSession &session,
                         immer::box<std::shared_ptr<ENetPeer>> connected_client) {
   auto joypads = session.joypads->load();
-  if (joypads->find(pkt.controller_number)) {
+  if (auto existing = joypads->find(pkt.controller_number)) {
     // TODO: should we replace it instead?
     logs::log(logs::debug,
               "[INPUT] Received CONTROLLER_ARRIVAL for controller {} which is already present; skipping...",
               pkt.controller_number);
+    if (std::holds_alternative<PS5Joypad>(**existing)) {
+      auto send_motion_req = [&](auto type) {
+        auto motion_pkt = ControlMotionEventPacket{
+            .header{.type = MOTION_EVENT, .length = sizeof(ControlMotionEventPacket) - sizeof(ControlPacket)},
+            .controller_number = static_cast<uint16_t>(pkt.controller_number),
+            .reportrate = 100,
+            .type = type};
+        std::string plaintext = {(char *)&motion_pkt, sizeof(motion_pkt)};
+        encrypt_and_send(plaintext, session.aes_key, connected_client);
+      };
+      if (pkt.capabilities & ACCELEROMETER) send_motion_req(ACCELERATION);
+      if (pkt.capabilities & GYRO) send_motion_req(GYROSCOPE);
+    }
   } else {
     create_new_joypad(session,
                       connected_client,
