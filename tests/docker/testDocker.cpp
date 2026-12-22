@@ -621,3 +621,59 @@ TEST_CASE("Docker 29.1.5 fail to parse", "[DOCKER]") {
   REQUIRE(parsed_container.ports[0].public_port == 22);
   REQUIRE(parsed_container.ports[0].type == docker::TCP);
 }
+
+TEST_CASE("App containers don't get CAP_MKNOD", "[DOCKER_JSON]") {
+  auto host_config = [](std::string_view create_json) {
+    return utils::parse_json(docker::drop_mknod_capability(create_json)).at("HostConfig").as_object();
+  };
+
+  SECTION("MKNOD is removed from CapAdd and dropped") {
+    auto hc = host_config(R"({"HostConfig": {"CapAdd": ["SYS_ADMIN", "MKNOD", "cap_mknod"], "IpcMode": "host"}})");
+    REQUIRE(hc.at("CapAdd").as_array() == boost::json::array{"SYS_ADMIN"});
+    REQUIRE(hc.at("CapDrop").as_array() == boost::json::array{"MKNOD"});
+    REQUIRE(hc.at("IpcMode").as_string() == "host");
+  }
+
+  SECTION("An existing CapDrop is kept, without duplicates") {
+    auto hc = host_config(R"({"HostConfig": {"CapDrop": ["NET_RAW"]}})");
+    REQUIRE(hc.at("CapDrop").as_array() == boost::json::array{"NET_RAW", "MKNOD"});
+    hc = host_config(R"({"HostConfig": {"CapDrop": ["CAP_MKNOD"]}})");
+    REQUIRE(hc.at("CapDrop").as_array() == boost::json::array{"CAP_MKNOD"});
+  }
+
+  SECTION("Privileged containers are left alone") {
+    auto hc = host_config(R"({"HostConfig": {"Privileged": true, "CapAdd": ["MKNOD"]}})");
+    REQUIRE(hc.at("CapAdd").as_array() == boost::json::array{"MKNOD"});
+    REQUIRE(!hc.contains("CapDrop"));
+  }
+}
+
+TEST_CASE("App containers run without CAP_MKNOD", "[DOCKER]") {
+  docker::init();
+  auto docker_socket = utils::get_env("DOCKER_SOCKET_PATH", "/var/run/docker.sock");
+  docker::DockerAPI docker_api(docker_socket);
+
+  // The engine, not the create JSON, decides what the container gets: ask the kernel for the capability bounding set.
+  // CAP_MKNOD is bit 27 of CapBnd in /proc/<pid>/status.
+  auto mknod_bit_is = [](int bit, std::string_view pid) {
+    return fmt::format("[ $(( 0x$(sed -n 's/^CapBnd:[[:space:]]*//p' /proc/{}/status) >> 27 & 1 )) -eq {} ]", pid, bit);
+  };
+
+  docker::Container container = {.id = "", .name = "WolfTestNoMknod", .image = "busybox", .status = docker::CREATED};
+  // Same CapAdd as Wolf's default app profiles used to have
+  auto create_json = docker::drop_mknod_capability(R"({
+    "Cmd": ["sleep", "300"],
+    "HostConfig": {"CapAdd": ["NET_RAW", "MKNOD", "NET_ADMIN"], "NetworkMode": "none"}
+  })");
+  auto created = docker_api.create(container, create_json);
+  REQUIRE(created.has_value());
+  REQUIRE(docker_api.start_by_id(created->id));
+
+  // Both the app (PID 1) and anything it runs get no MKNOD
+  REQUIRE(docker_api.exec(created->id, {"/bin/sh", "-c", mknod_bit_is(0, "1")}));
+  REQUIRE(docker_api.exec(created->id, {"/bin/sh", "-c", mknod_bit_is(0, "self")}));
+  // The privileged exec Wolf uses to create the device nodes still gets it
+  REQUIRE(docker_api.exec(created->id, {"/bin/sh", "-c", mknod_bit_is(1, "self")}, "root", true));
+
+  REQUIRE(docker_api.remove_by_id(created->id, true, true));
+}
