@@ -7,6 +7,7 @@
 #include <catch2/matchers/catch_matchers_vector.hpp>
 #include <chrono>
 #include <control/input_handler.hpp>
+#include <core/input.hpp>
 #include <platforms/input.hpp>
 #include <platforms/linux/uinput/uinput.hpp>
 #include <thread>
@@ -25,7 +26,7 @@ TEST_CASE("uinput - keyboard", "[UINPUT]") {
   libevdev_ptr keyboard_dev(libevdev_new(), ::libevdev_free);
   auto session = events::StreamSession{
       .keyboard = std::make_shared<std::optional<events::KeyboardTypes>>(std::move(*Keyboard::create()))};
-  link_devnode(keyboard_dev.get(), std::get<state::input::Keyboard>(session.keyboard->value()).get_nodes()[0]);
+  link_devnode(keyboard_dev.get(), std::get<Keyboard>(session.keyboard->value()).get_nodes()[0]);
 
   auto events = fetch_events_debug(keyboard_dev);
   REQUIRE(events.empty());
@@ -190,8 +191,8 @@ TEST_CASE("uinput - mouse", "[UINPUT]") {
   auto mouse = std::make_shared<std::optional<events::MouseTypes>>(std::move(*Mouse::create()));
   auto session = events::StreamSession{.display_mode = {.width = 1920, .height = 1080}, .mouse = mouse};
 
-  link_devnode(mouse_rel_dev.get(), std::get<state::input::Mouse>(mouse->value()).get_nodes()[0]);
-  link_devnode(mouse_abs_dev.get(), std::get<state::input::Mouse>(mouse->value()).get_nodes()[1]);
+  link_devnode(mouse_rel_dev.get(), std::get<Mouse>(mouse->value()).get_nodes()[0]);
+  link_devnode(mouse_abs_dev.get(), std::get<Mouse>(mouse->value()).get_nodes()[1]);
 
   auto events = fetch_events_debug(mouse_rel_dev);
   REQUIRE(events.empty());
@@ -276,7 +277,7 @@ TEST_CASE("uinput - mouse", "[UINPUT]") {
   }
 
   SECTION("UDEV") {
-    auto udev_events = std::get<state::input::Mouse>(mouse->value()).get_udev_events();
+    auto udev_events = std::get<Mouse>(mouse->value()).get_udev_events();
 
     REQUIRE(udev_events.size() == 2);
 
@@ -375,7 +376,7 @@ TEST_CASE("uinput - paste UTF8", "[UINPUT]") {
     libevdev_ptr keyboard_dev(libevdev_new(), ::libevdev_free);
     auto session = events::StreamSession{
         .keyboard = std::make_shared<std::optional<events::KeyboardTypes>>(std::move(*Keyboard::create()))};
-    link_devnode(keyboard_dev.get(), std::get<state::input::Keyboard>(session.keyboard->value()).get_nodes()[0]);
+    link_devnode(keyboard_dev.get(), std::get<Keyboard>(session.keyboard->value()).get_nodes()[0]);
 
     auto events = fetch_events_debug(keyboard_dev);
     REQUIRE(events.empty());
