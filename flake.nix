@@ -322,6 +322,20 @@
                     libinput
                     libxkbcommon
                     mesa
+                    # gbm.pc + libgbm: without it gbm-sys's build script finds no
+                    # pkg-config file, emits a bare -lgbm, and the
+                    # wayland-display-core lib test fails to link. The Dockerfile
+                    # gets this from dnf mesa-libgbm-devel.
+                    libgbm
+                    # PCI ids database for GPU names; exported to HWDATA_PCI_IDS
+                    # below because /usr/share/hwdata/pci.ids (the hardcoded
+                    # default) does not exist on NixOS. The Dockerfile gets this
+                    # from dnf hwdata.
+                    hwdata
+                    # libclang for bindgen (input-event-codes-sys); LIBCLANG_PATH
+                    # is exported below. The clang wrapper binary alone does not
+                    # carry the shared library bindgen dlopen()s.
+                    libclang
                     libglvnd
                     libGL
                     curl
@@ -356,6 +370,12 @@
 
                   # --- GStreamer environment (mirrors the container ENV) ---
                   export GST_PLUGIN_PATH="${gstPluginPaths}"
+
+                  # PCI ids database for GPU names (see hwdata in packages).
+                  export HWDATA_PCI_IDS="${pkgs.hwdata}/share/hwdata/pci.ids"
+
+                  # bindgen dlopen()s libclang; point it at the one in packages.
+                  export LIBCLANG_PATH="${pkgs.libclang.lib}/lib"
                   export GST_GL_API="''${GST_GL_API:-gles2}"
                   export GST_GL_PLATFORM="''${GST_GL_PLATFORM:-egl}"
                   export GST_GL_WINDOW="''${GST_GL_WINDOW:-surfaceless}"
