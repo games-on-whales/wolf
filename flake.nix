@@ -393,6 +393,9 @@
                   export WOLF_STOP_CONTAINER_ON_EXIT="''${WOLF_STOP_CONTAINER_ON_EXIT:-TRUE}"
                   export WOLF_WAYLAND_SOCKET_WAIT_TIMEOUT_MS="''${WOLF_WAYLAND_SOCKET_WAIT_TIMEOUT_MS:-5000}"
                   export WOLF_DOCKER_SOCKET="''${WOLF_DOCKER_SOCKET:-''${XDG_RUNTIME_DIR:-/run/user/1000}/podman/podman.sock}"
+                  # fake-udev: built by `make build` (the container image bakes
+                  # it in; for a host build point at the binary in build/).
+                  export WOLF_DOCKER_FAKE_UDEV_PATH="''${WOLF_DOCKER_FAKE_UDEV_PATH:-$PWD/build/src/fake-udev/fake-udev}"
                   export HOST_APPS_STATE_FOLDER="''${HOST_APPS_STATE_FOLDER:-$WOLF_CFG_FOLDER}"
                   export RUST_BACKTRACE="''${RUST_BACKTRACE:-full}"
                   export RUST_LOG="''${RUST_LOG:-WARN}"
