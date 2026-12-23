@@ -300,8 +300,8 @@ void UnixSocketServer::endpoint_StreamSessionStart(const HTTPRequest &req, std::
   auto start_req = rfl::json::read<StreamSessionStartRequest>(req.body);
   if (start_req) {
     auto sessions = state_->app_state->running_sessions->load();
-    auto session_id = std::stoul(start_req.value().session_id);
-    if (auto session = state::get_session_by_id(sessions.get(), session_id)) {
+    if (auto session = state::get_session_by_id(sessions.get(), start_req.value().session_id)) {
+      auto session_id = session->session_id;
       auto video_session = start_req.value().video_session;
       video_session.session_id = session_id; // Can't be JSON encoded
       if (video_session.render_node.empty()) {
@@ -316,7 +316,7 @@ void UnixSocketServer::endpoint_StreamSessionStart(const HTTPRequest &req, std::
       auto res = GenericSuccessResponse{.success = true};
       send_http(socket, 200, rfl::json::write(res));
     } else {
-      logs::log(logs::warning, "[API] Invalid session_id: {}", session.value().session_id);
+      logs::log(logs::warning, "[API] Invalid session_id: {}", start_req.value().session_id);
       auto res = GenericErrorResponse{.error = "Invalid session_id"};
       send_http(socket, 500, rfl::json::write(res));
     }
@@ -331,10 +331,9 @@ void UnixSocketServer::endpoint_StreamSessionPause(const HTTPRequest &req, std::
   auto session = rfl::json::read<StreamSessionPauseRequest>(req.body);
   if (session) {
     auto sessions = state_->app_state->running_sessions->load();
-    auto session_id = std::stoul(session.value().session_id);
-    if (state::get_session_by_id(sessions.get(), session_id)) {
+    if (auto found = state::get_session_by_id(sessions.get(), session.value().session_id)) {
       this->state_->app_state->event_bus->fire_event(
-          immer::box<events::PauseStreamEvent>(events::PauseStreamEvent{.session_id = session_id}));
+          immer::box<events::PauseStreamEvent>(events::PauseStreamEvent{.session_id = found->session_id}));
       auto res = GenericSuccessResponse{.success = true};
       send_http(socket, 200, rfl::json::write(res));
     } else {
@@ -353,10 +352,9 @@ void UnixSocketServer::endpoint_StreamSessionStop(const HTTPRequest &req, std::s
   auto session = rfl::json::read<StreamSessionStopRequest>(req.body);
   if (session) {
     auto sessions = state_->app_state->running_sessions->load();
-    auto session_id = std::stoul(session.value().session_id);
-    if (state::get_session_by_id(sessions.get(), session_id)) {
+    if (auto found = state::get_session_by_id(sessions.get(), session.value().session_id)) {
       this->state_->app_state->event_bus->fire_event(
-          immer::box<events::StopStreamEvent>(events::StopStreamEvent{.session_id = session_id}));
+          immer::box<events::StopStreamEvent>(events::StopStreamEvent{.session_id = found->session_id}));
       auto res = GenericSuccessResponse{.success = true};
       send_http(socket, 200, rfl::json::write(res));
       return;
@@ -376,8 +374,7 @@ void UnixSocketServer::endpoint_StreamSessionHandleInput(const HTTPRequest &req,
   auto input_request = rfl::json::read<StreamSessionHandleInputRequest>(req.body);
   if (input_request) {
     auto sessions = state_->app_state->running_sessions->load();
-    auto session_id = std::stoul(input_request.value().session_id);
-    if (auto session = state::get_session_by_id(sessions.get(), session_id)) {
+    if (auto session = state::get_session_by_id(sessions.get(), input_request.value().session_id)) {
       auto hex_pkt = input_request.value().input_packet_hex.get();
       auto pkt_parsed = crypto::hex_to_str(hex_pkt);
       control::INPUT_PKT *input_pkt = reinterpret_cast<control::INPUT_PKT *>(pkt_parsed.data());
@@ -526,8 +523,8 @@ void UnixSocketServer::endpoint_LobbyStop(const wolf::api::HTTPRequest &req, std
 void UnixSocketServer::endpoint_RunnerStart(const wolf::api::HTTPRequest &req, std::shared_ptr<UnixSocket> socket) {
   auto event = rfl::json::read<RunnerStartRequest>(req.body);
   if (event) {
-    auto session = state::get_session_by_id(this->state_->app_state->running_sessions->load(),
-                                            std::stoul(event.value().session_id));
+    auto session =
+        state::get_session_by_id(this->state_->app_state->running_sessions->load(), event.value().session_id);
     if (!session) {
       logs::log(logs::warning, "[API] Invalid session_id: {}", event.value().session_id);
       auto res = GenericErrorResponse{.error = "Invalid session_id"};

@@ -500,6 +500,101 @@ TEST_CASE("Session APIs without app_id or client_id", "[API]") {
   REQUIRE(sessions2.sessions.size() == 1);
 }
 
+TEST_CASE("API rejects malformed IDs and Content-Length", "[API]") {
+  auto event_bus = std::make_shared<events::EventBusType>();
+  auto running_sessions = std::make_shared<immer::atom<immer::vector<events::StreamSession>>>();
+  auto config = immer::box<state::Config>(state::load_or_default("config.test.toml", event_bus, running_sessions));
+  auto app_state = immer::box<state::AppState>(state::AppState{
+      .config = config,
+      .pairing_cache = std::make_shared<immer::atom<immer::map<std::string, state::PairCache>>>(),
+      .pairing_atom = std::make_shared<immer::atom<immer::map<std::string, immer::box<events::PairSignal>>>>(),
+      .event_bus = event_bus,
+      .running_sessions = running_sessions});
+
+  auto runtime_dir = api_runtime_dir();
+  auto socket_path = api_socket_path();
+  // Start the server
+  std::thread server_thread([app_state, runtime_dir]() { wolf::api::start_server(runtime_dir, app_state); });
+  server_thread.detach();
+  std::this_thread::sleep_for(std::chrono::milliseconds(42)); // Wait for the server to start
+
+  auto curl = curl_ptr(curl_easy_init(), ::curl_easy_cleanup);
+
+  curl_easy_setopt(curl.get(), CURLOPT_UNIX_SOCKET_PATH, socket_path.c_str());
+  curl_easy_setopt(curl.get(), CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_0);
+
+  auto session = rfl::Reflector<wolf::core::events::StreamSession>::ReflType{
+      .client_ip = "127.0.0.1",
+      .app_id = "304556286",               // test cfg file
+      .client_id = "10594003729173467913", // test cfg file
+  };
+  auto response = req(curl.get(), HTTPMethod::POST, "http://localhost/api/v1/sessions/add", rfl::json::write(session));
+  REQUIRE(response);
+  REQUIRE_THAT(response->second, Catch::Matchers::ContainsSubstring("{\"success\":true,\"session_id\":"));
+
+  // Empty, not a number, signed, trailing garbage, out of the 64 bits range, and a number nobody has
+  for (const std::string bad_id : {"", "abc", "-1", "123abc", "99999999999999999999999", "123"}) {
+    INFO("session_id: \"" << bad_id << "\"");
+    const auto invalid_session = Equals("{\"success\":false,\"error\":\"Invalid session_id\"}");
+
+    response = req(curl.get(),
+                   HTTPMethod::POST,
+                   "http://localhost/api/v1/sessions/stop",
+                   rfl::json::write(StreamSessionStopRequest{.session_id = bad_id}));
+    REQUIRE(response);
+    REQUIRE_THAT(response->second, invalid_session);
+
+    response = req(curl.get(),
+                   HTTPMethod::POST,
+                   "http://localhost/api/v1/sessions/pause",
+                   rfl::json::write(StreamSessionPauseRequest{.session_id = bad_id}));
+    REQUIRE(response);
+    REQUIRE_THAT(response->second, invalid_session);
+
+    response = req(curl.get(),
+                   HTTPMethod::POST,
+                   "http://localhost/api/v1/sessions/input",
+                   rfl::json::write(StreamSessionHandleInputRequest{.session_id = bad_id, .input_packet_hex = "00"}));
+    REQUIRE(response);
+    REQUIRE_THAT(response->second, invalid_session);
+
+    // The same goes for a client ID
+    session.client_id = bad_id;
+    response = req(curl.get(), HTTPMethod::POST, "http://localhost/api/v1/sessions/add", rfl::json::write(session));
+    REQUIRE(response);
+    REQUIRE_THAT(response->second, Equals("{\"success\":false,\"error\":\"Invalid client_id\"}"));
+
+    response = req(curl.get(),
+                   HTTPMethod::POST,
+                   "http://localhost/api/v1/clients/settings",
+                   "{\"client_id\":\"" + bad_id + "\",\"settings\":{}}");
+    REQUIRE(response);
+    REQUIRE_THAT(response->second, Equals("{\"success\":false,\"error\":\"Client not found\"}"));
+  }
+
+  // A Content-Length that isn't a number gets a bad request
+  response = req(curl.get(),
+                 HTTPMethod::POST,
+                 "http://localhost/api/v1/sessions/stop",
+                 rfl::json::write(StreamSessionStopRequest{.session_id = "10594003729173467913"}),
+                 {"Content-Length: abc"});
+  REQUIRE(response);
+  REQUIRE(response->first == 400);
+  REQUIRE_THAT(response->second, Equals("Invalid Content-Length"));
+
+  // The server is still up and the session is untouched, so it can still be stopped
+  response = req(curl.get(), HTTPMethod::GET, "http://localhost/api/v1/sessions");
+  REQUIRE(response);
+  REQUIRE(rfl::json::read<StreamSessionListResponse>(response->second).value().sessions.size() == 1);
+
+  response = req(curl.get(),
+                 HTTPMethod::POST,
+                 "http://localhost/api/v1/sessions/stop",
+                 rfl::json::write(StreamSessionStopRequest{.session_id = "10594003729173467913"}));
+  REQUIRE(response);
+  REQUIRE_THAT(response->second, Equals("{\"success\":true}"));
+}
+
 // A device unplugged while its session is inside a lobby must be relayed to the lobby's runner.
 TEST_CASE("Lobby relays a device unplug to its runner", "[API]") {
   auto event_bus = std::make_shared<events::EventBusType>();
