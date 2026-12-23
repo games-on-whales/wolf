@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_container_properties.hpp>
 #include <catch2/matchers/catch_matchers_contains.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -8,6 +9,7 @@ using Catch::Matchers::Equals;
 
 #include <gst-plugin/audio.hpp>
 #include <gst-plugin/video.hpp>
+#include <gst/app/gstappsink.h>
 #include <moonlight/fec.hpp>
 #include <string>
 
@@ -341,6 +343,126 @@ TEST_CASE_METHOD(GStreamerTestsFixture, "Create RTP VIDEO packets", "[GSTPlugin]
   gst_buffer_list_unref(rtp_packets);
   REQUIRE(get_buf_refcount(video_payload) == 1);
   gst_buffer_unref(video_payload);
+}
+
+TEST_CASE("Host processing latency units", "[GSTPlugin]") {
+  using gst_moonlight_video::host_processing_latency;
+
+  SECTION("1/10 ms units, rounded to nearest") {
+    REQUIRE(host_processing_latency(1 * GST_SECOND, 1 * GST_SECOND + 5 * GST_MSECOND) == 50);
+    REQUIRE(host_processing_latency(0, 12 * GST_MSECOND + 340 * GST_USECOND) == 123);
+    REQUIRE(host_processing_latency(0, 49 * GST_USECOND) == 0);
+    REQUIRE(host_processing_latency(0, 50 * GST_USECOND) == 1);
+    REQUIRE(host_processing_latency(0, 149 * GST_USECOND) == 1);
+    REQUIRE(host_processing_latency(0, 150 * GST_USECOND) == 2);
+  }
+
+  SECTION("Saturates at the field width") {
+    REQUIRE(host_processing_latency(0, 6553 * GST_MSECOND + 500 * GST_USECOND) == 65535);
+    REQUIRE(host_processing_latency(0, 10 * GST_SECOND) == 65535);
+  }
+
+  SECTION("Unknown is zero") {
+    REQUIRE(host_processing_latency(GST_CLOCK_TIME_NONE, 1 * GST_SECOND) == 0);
+    REQUIRE(host_processing_latency(1 * GST_SECOND, GST_CLOCK_TIME_NONE) == 0);
+    REQUIRE(host_processing_latency(2 * GST_SECOND, 1 * GST_SECOND) == 0);
+  }
+}
+
+TEST_CASE_METHOD(GStreamerTestsFixture, "Host processing latency in the video header", "[GSTPlugin]") {
+  auto rtpmoonlightpay = (gst_rtp_moonlight_pay_video *)g_object_new(gst_TYPE_rtp_moonlight_pay_video, nullptr);
+  auto payload = gst_buffer_new_and_fill(10, "$A PAYLOAD");
+
+  SECTION("Written little endian into bytes 1 and 2") {
+    auto video_payload = gst_moonlight_video::prepend_video_header(*rtpmoonlightpay, payload, 0x1234);
+    auto content = gst_buffer_copy_content(video_payload);
+    REQUIRE(content[0] == 0x01);
+    REQUIRE(content[1] == 0x34);
+    REQUIRE(content[2] == 0x12);
+    gst_buffer_unref(video_payload);
+  }
+
+  SECTION("Defaults to zero") {
+    auto video_payload = gst_moonlight_video::prepend_video_header(*rtpmoonlightpay, payload);
+    auto content = gst_buffer_copy_content(video_payload);
+    REQUIRE(content[1] == 0x00);
+    REQUIRE(content[2] == 0x00);
+    gst_buffer_unref(video_payload);
+  }
+
+  SECTION("Survives packetization") {
+    rtpmoonlightpay->payload_size = 1392;
+    rtpmoonlightpay->fec_percentage = 0;
+    auto rtp_packets = gst_moonlight_video::split_into_rtp(rtpmoonlightpay, payload, 4242);
+    auto first_packet = gst_buffer_copy_content(gst_buffer_list_get(rtp_packets, 0));
+    auto short_header = reinterpret_cast<gst_moonlight_video::VideoShortHeader *>(
+        first_packet.data() + sizeof(gst_moonlight_video::VideoRTPHeaders));
+    REQUIRE(short_header->frame_processing_latency == 4242);
+    gst_buffer_list_unref(rtp_packets);
+  }
+
+  g_object_unref(rtpmoonlightpay);
+  gst_buffer_unref(payload);
+}
+
+TEST_CASE_METHOD(GStreamerTestsFixture, "Host processing latency across interpipe", "[GSTPlugin]") {
+  if (!gst_element_factory_find("interpipesrc")) {
+    SKIP("gst-interpipe is not installed");
+  }
+  gst_element_register(nullptr, "rtpmoonlightpay_video", GST_RANK_PRIMARY, gst_TYPE_rtp_moonlight_pay_video);
+
+  // 20 ms spent between the source and interpipe: restart-ts restamps the PTS after it, the meta keeps it
+  auto producer = gst_parse_launch(
+      "videotestsrc name=src is-live=true ! video/x-raw,width=64,height=64,framerate=30/1 ! "
+      "identity sleep-time=20000 ! "
+      "interpipesink name=latency_test_video sync=true async=false max-buffers=1",
+      nullptr);
+  auto consumer = gst_parse_launch("interpipesrc listen-to=latency_test_video is-live=true stream-sync=restart-ts "
+                                   "max-bytes=0 max-buffers=1 leaky-type=downstream ! "
+                                   "rtpmoonlightpay_video payload_size=1392 fec_percentage=20 ! "
+                                   "appsink name=sink sync=false buffer-list=true",
+                                   nullptr);
+  REQUIRE(producer);
+  REQUIRE(consumer);
+
+  bool stamped = GENERATE(true, false);
+  if (stamped) {
+    auto src = gst_bin_get_by_name(GST_BIN(producer), "src");
+    auto src_pad = gst_element_get_static_pad(src, "src");
+    gst_pad_add_probe(src_pad, GST_PAD_PROBE_TYPE_BUFFER, gst_moonlight_video::stamp_frame_produced, nullptr, nullptr);
+    gst_object_unref(src_pad);
+    gst_object_unref(src);
+  }
+
+  gst_element_set_state(producer, GST_STATE_PLAYING);
+  gst_element_set_state(consumer, GST_STATE_PLAYING);
+
+  auto sink = gst_bin_get_by_name(GST_BIN(consumer), "sink");
+  std::vector<uint16_t> latencies;
+  while (latencies.size() < 10) {
+    auto sample = gst_app_sink_try_pull_sample(GST_APP_SINK(sink), 5 * GST_SECOND);
+    REQUIRE(sample);
+    auto first_packet = gst_buffer_copy_content(gst_buffer_list_get(gst_sample_get_buffer_list(sample), 0));
+    auto short_header = reinterpret_cast<gst_moonlight_video::VideoShortHeader *>(
+        first_packet.data() + sizeof(gst_moonlight_video::VideoRTPHeaders));
+    latencies.push_back(short_header->frame_processing_latency);
+    gst_sample_unref(sample);
+  }
+  gst_object_unref(sink);
+
+  gst_element_set_state(consumer, GST_STATE_NULL);
+  gst_element_set_state(producer, GST_STATE_NULL);
+  gst_object_unref(consumer);
+  gst_object_unref(producer);
+
+  for (auto latency : latencies) {
+    if (stamped) {
+      REQUIRE(latency >= 200); // at least the 20 ms spent before interpipe, in 1/10 ms
+      REQUIRE(latency < 2000);
+    } else {
+      REQUIRE(latency == 0); // unknown without the producer's stamp
+    }
+  }
 }
 
 /*
