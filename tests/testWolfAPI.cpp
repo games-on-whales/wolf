@@ -608,7 +608,32 @@ TEST_CASE("Lobbies APIs", "[API]") {
     REQUIRE(sessions.success);
     REQUIRE(sessions.lobbies.size() == 1);
     REQUIRE_THAT(sessions.lobbies[0].id, Equals(lobby_res.lobby_id));
+    REQUIRE_THAT(sessions.lobbies[0].runner_state_folder, Equals("runner_state_folder"));
     REQUIRE(sessions.lobbies[0].connected_sessions.size() == 0);
+  }
+
+  { // A second lobby on the same state folder is refused and points at the running one
+    auto same_folder = CreateLobbyRequest{.profile_id = "test_profile",
+                                          .name = "test_lobby_again",
+                                          .multi_user = false,
+                                          .stop_when_everyone_leaves = false,
+                                          .video_settings = {.width = 1920,
+                                                             .height = 1080,
+                                                             .refresh_rate = 60,
+                                                             .wayland_render_node = "software",
+                                                             .runner_render_node = "runner_render_node",
+                                                             .video_producer_buffer_caps = "video/x-raw"},
+                                          .audio_settings = {.channel_count = 2},
+                                          .runner_state_folder = "runner_state_folder",
+                                          .runner = wolf::config::AppCMD{.run_cmd = "sleep 10"}};
+    auto response =
+        req(curl.get(), HTTPMethod::POST, "http://localhost/api/v1/lobbies/create", rfl::json::write(same_folder));
+    REQUIRE(response);
+    auto in_use = rfl::json::read<LobbyInUseResponse>(response->second).value();
+    REQUIRE(!in_use.success);
+    REQUIRE_THAT(in_use.lobby_id, Equals(lobby_id));
+    response = req(curl.get(), HTTPMethod::GET, "http://localhost/api/v1/lobbies");
+    REQUIRE(rfl::json::read<LobbiesResponse>(response->second).value().lobbies.size() == 1);
   }
 
   std::size_t moonlight_session_id = 1234;

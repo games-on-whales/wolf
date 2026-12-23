@@ -1,6 +1,8 @@
+#include <algorithm>
 #include <api/api.hpp>
 #include <control/input_handler.hpp>
 #include <core/docker.hpp>
+#include <mutex>
 #include <rtp/udp-ping.hpp>
 #include <state/config.hpp>
 #include <state/sessions.hpp>
@@ -407,6 +409,26 @@ void UnixSocketServer::endpoint_Lobbies(const wolf::api::HTTPRequest &req, std::
 void UnixSocketServer::endpoint_LobbyCreate(const wolf::api::HTTPRequest &req, std::shared_ptr<UnixSocket> socket) {
   auto event = rfl::json::read<CreateLobbyRequest>(req.body);
   if (event) {
+    // One lobby per state folder: a second container on the folder of a running one fights it over that folder
+    // (an app's single-instance lock, Steam's for one, kills the newcomer). Handlers run on a thread pool, so the
+    // lock is held from this check until the CreateLobbyEvent that lists the lobby has fired: two requests can't
+    // both get past it.
+    static std::mutex create_lobby_mutex;
+    std::unique_lock create_lobby_lock(create_lobby_mutex);
+    if (const auto &state_folder = event.value().runner_state_folder; !state_folder.empty()) {
+      const immer::vector<events::Lobby> lobbies = state_->app_state->lobbies->load();
+      auto in_use = std::find_if(lobbies.begin(), lobbies.end(), [&](const events::Lobby &lobby) {
+        return lobby.runner_state_folder == state_folder;
+      });
+      if (in_use != lobbies.end()) {
+        logs::log(logs::info, "[API] Not creating a lobby: {} is in use by lobby {}", state_folder, in_use->id);
+        send_http(socket,
+                  409,
+                  rfl::json::write(LobbyInUseResponse{.error = "A running lobby already uses this runner_state_folder",
+                                                      .lobby_id = in_use->id}));
+        return;
+      }
+    }
     auto default_client_settings = state::ClientSettings{};
     auto client_settings = event.value().client_settings.value().value_or(PartialClientSettings{});
     auto lobby_id = state::gen_uuid();
@@ -438,6 +460,7 @@ void UnixSocketServer::endpoint_LobbyCreate(const wolf::api::HTTPRequest &req, s
         .runner = state::get_runner(event.value().runner, this->state_->app_state->event_bus)};
     // Fire the event
     state_->app_state->event_bus->fire_event(immer::box<events::CreateLobbyEvent>(create_lobby_ev));
+    create_lobby_lock.unlock();
 
     auto setup_over_future = create_lobby_ev.on_setup_over.get()->get_future();
     auto result = setup_over_future.wait_for(std::chrono::seconds(20));
