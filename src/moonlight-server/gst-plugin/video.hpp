@@ -165,6 +165,22 @@ struct BLOCKS {
   int fec_percentage;
 };
 
+/**
+ * Moonlight takes at most 4 FEC blocks per frame (2 bits in multiFecBlocks),
+ * and a block's shard count and shard index are 10 bits each in fecInfo.
+ */
+constexpr int MAX_FEC_BLOCKS = 4;
+constexpr int MAX_SHARDS_PER_FEC_BLOCK = 1023;
+
+/**
+ * Whether a block of `data_shards` fits in DATA_SHARDS_MAX together with the full FEC that was asked for
+ */
+static bool fits_with_full_fec(const gst_rtp_moonlight_pay_video &rtpmoonlightpay, int data_shards) {
+  int parity_shards =
+      std::max((data_shards * rtpmoonlightpay.fec_percentage + 99) / 100, rtpmoonlightpay.min_required_fec_packets);
+  return data_shards + parity_shards <= DATA_SHARDS_MAX;
+}
+
 static BLOCKS determine_split(const gst_rtp_moonlight_pay_video &rtpmoonlightpay, int data_shards) {
   auto blocksize = rtpmoonlightpay.payload_size + (int)sizeof(VideoRTPHeaders) - MAX_RTP_HEADER_SIZE;
   auto fec_percentage = rtpmoonlightpay.fec_percentage;
@@ -174,6 +190,15 @@ static BLOCKS determine_split(const gst_rtp_moonlight_pay_video &rtpmoonlightpay
   if (parity_shards < rtpmoonlightpay.min_required_fec_packets) {
     parity_shards = rtpmoonlightpay.min_required_fec_packets;
     fec_percentage = (100 * parity_shards) / data_shards;
+  }
+
+  // Reed-Solomon can't encode more than DATA_SHARDS_MAX shards: when the data leaves less room than that,
+  // lower the FEC percentage to what fits (down to 0, no FEC, once the data alone fills the block).
+  // Moonlight derives the number of parity shards from the percentage, so recompute them the same way.
+  if (data_shards + parity_shards > DATA_SHARDS_MAX) {
+    auto room = std::max(0, DATA_SHARDS_MAX - data_shards);
+    fec_percentage = (100 * room) / data_shards;
+    parity_shards = (data_shards * fec_percentage + 99) / 100;
   }
 
   return {.block_size = blocksize,
@@ -194,41 +219,52 @@ static void generate_fec_packets(const gst_rtp_moonlight_pay_video &rtpmoonlight
                                  GstBuffer *inbuf,
                                  int block_index = 0,
                                  int last_block_index = 0) {
-  GstMapInfo info;
-  GstBuffer *rtp_payload = gst_buffer_list_unfold(rtp_packets);
-
-  auto payload_size = (int)gst_buffer_get_size(rtp_payload);
   auto blocks = determine_split(rtpmoonlightpay, gst_buffer_list_length(rtp_packets));
   const auto nr_shards = blocks.data_shards + blocks.parity_shards;
 
-  if (nr_shards > DATA_SHARDS_MAX) {
+  if (blocks.data_shards > MAX_SHARDS_PER_FEC_BLOCK) {
     logs::log(logs::warning,
-              "[GSTREAMER] Size of frame too large, {} packets is bigger than the max ({}); skipping FEC",
-              nr_shards,
-              DATA_SHARDS_MAX);
-    gst_buffer_unref(rtp_payload);
+              "[GSTREAMER] Size of frame too large, {} packets in one FEC block is more than Moonlight can address "
+              "({}); the client will drop this frame",
+              blocks.data_shards,
+              MAX_SHARDS_PER_FEC_BLOCK);
     return;
   }
 
-  // pads rtp_payload to blocksize
-  if (payload_size % blocks.block_size != 0) {
-    GstBuffer *pad = gst_buffer_new_and_fill((blocks.data_shards * blocks.block_size) - payload_size, 0x00);
-    rtp_payload = gst_buffer_append(rtp_payload, pad);
+  if (blocks.fec_percentage < rtpmoonlightpay.fec_percentage) {
+    logs::log(logs::debug,
+              "[GSTREAMER] {} packets in one FEC block, lowering FEC from {}% to {}%",
+              blocks.data_shards,
+              rtpmoonlightpay.fec_percentage,
+              blocks.fec_percentage);
   }
 
-  // Allocate space for FEC packets
-  auto fec_buff = gst_buffer_new_and_fill((blocks.parity_shards * blocks.block_size), 0x00);
-  rtp_payload = gst_buffer_append(rtp_payload, fec_buff);
-  gst_buffer_map(rtp_payload, &info, GST_MAP_WRITE);
+  GstMapInfo info;
+  GstBuffer *rtp_payload = nullptr;
+  if (blocks.parity_shards > 0) {
+    rtp_payload = gst_buffer_list_unfold(rtp_packets);
+    auto payload_size = (int)gst_buffer_get_size(rtp_payload);
 
-  // Reed Solomon encode the full stream of bytes
-  auto rs = moonlight::fec::create(blocks.data_shards, blocks.parity_shards);
-  std::vector<unsigned char *> ptr(nr_shards);
-  for (int shard_idx = 0; shard_idx < nr_shards; shard_idx++) {
-    ptr[shard_idx] = info.data + (shard_idx * blocks.block_size);
-  }
-  if (moonlight::fec::encode(rs.get(), &ptr.front(), nr_shards, blocks.block_size) != 0) {
-    logs::log(logs::warning, "Error during video FEC encoding");
+    // pads rtp_payload to blocksize
+    if (payload_size % blocks.block_size != 0) {
+      GstBuffer *pad = gst_buffer_new_and_fill((blocks.data_shards * blocks.block_size) - payload_size, 0x00);
+      rtp_payload = gst_buffer_append(rtp_payload, pad);
+    }
+
+    // Allocate space for FEC packets
+    auto fec_buff = gst_buffer_new_and_fill((blocks.parity_shards * blocks.block_size), 0x00);
+    rtp_payload = gst_buffer_append(rtp_payload, fec_buff);
+    gst_buffer_map(rtp_payload, &info, GST_MAP_WRITE);
+
+    // Reed Solomon encode the full stream of bytes
+    auto rs = moonlight::fec::create(blocks.data_shards, blocks.parity_shards);
+    std::vector<unsigned char *> ptr(nr_shards);
+    for (int shard_idx = 0; shard_idx < nr_shards; shard_idx++) {
+      ptr[shard_idx] = info.data + (shard_idx * blocks.block_size);
+    }
+    if (moonlight::fec::encode(rs.get(), &ptr.front(), nr_shards, blocks.block_size) != 0) {
+      logs::log(logs::warning, "Error during video FEC encoding");
+    }
   }
 
   // update FEC info of the already created RTP packets
@@ -267,13 +303,17 @@ static void generate_fec_packets(const gst_rtp_moonlight_pay_video &rtpmoonlight
     gst_buffer_list_add(rtp_packets, packet_buf);
   }
 
-  gst_buffer_unmap(rtp_payload, &info);
-  gst_buffer_unref(rtp_payload);
+  if (rtp_payload) {
+    gst_buffer_unmap(rtp_payload, &info);
+    gst_buffer_unref(rtp_payload);
+  }
 }
 
 /**
  * Given a list of RTP packets will split them in 3 macro blocks of:
  * [Payloads + FEC], [Payloads + FEC], [Payloads + FEC]
+ * or in 4 when 3 blocks can't hold the full FEC percentage. Blocks that still don't fit
+ * get less FEC, or none (see determine_split).
  *
  * Returns a new linear list of all the blocks
  * Will modify the input rtp_packets with the correct FEC info
@@ -284,8 +324,11 @@ static GstBufferList *generate_fec_multi_blocks(gst_rtp_moonlight_pay_video *rtp
                                                 GstBuffer *inbuf) {
   auto rtp_packets_size = gst_buffer_list_length(rtp_packets);
 
-  constexpr auto nr_blocks = 3;
-  constexpr auto last_block_index = 2 << 6;
+  auto nr_blocks = 3;
+  if (!fits_with_full_fec(*rtpmoonlightpay, (int)std::ceil((float)data_shards / nr_blocks))) {
+    nr_blocks = MAX_FEC_BLOCKS;
+  }
+  auto last_block_index = (nr_blocks - 1) << 6;
 
   GstBufferList *final_packets = gst_buffer_list_new(); // we'll increase the size on each block iteration
 
