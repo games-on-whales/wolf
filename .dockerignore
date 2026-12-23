@@ -9,3 +9,4 @@
 !docker/gstreamer.control
 !docker/startup.sh
 !docker/supervisord.conf
+!Makefile

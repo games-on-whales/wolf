@@ -11,18 +11,32 @@ FROM $BASE_IMAGE
 #   equivalent to Ubuntu's intel-media-va-driver-non-free. Installs into
 #   /usr/lib64/dri-nonfree/, which libva probes with higher priority.
 # libvpl (dispatcher + oneVPL GPU runtime for QSV) comes from the main repos.
+# libva-intel-driver (RPM Fusion free) is the legacy i965 driver, the only one
+# that supports pre-Broadwell iGPUs (e.g. Haswell HD 4600). libva tries iHD
+# first and only falls back to i965 when iHD fails to initialise, so newer
+# GPUs are unaffected.
 # Fedora's stock Mesa is built without the patent-encumbered H.264/HEVC VA-API
 # entrypoints, so we pull the same Mesa version rebuilt from RPM Fusion's
 # freeworld repo, which ships them (installs into /usr/lib64/dri-freeworld/).
+# The same restriction applies to Vulkan video encode: stock Mesa only exposes
+# the patent-free AV1 encode extension, so the Vulkan H.264/HEVC encoders never
+# register. mesa-vulkan-drivers-freeworld ships RADV/ANV ICDs with H.264/HEVC.
+# --allowerasing: the floating base-app image ships the stock Vulkan ICDs, which
+# file-conflict with freeworld. The explicit .x86_64 arch stops dnf from
+# "resolving" that conflict by installing the useless i686 freeworld build
+# alongside stock. Downstream images must keep excluding the stock package: the
+# mesa packages recommend it as a weak dependency.
 ARG REQUIRED_PACKAGES="libva libva-utils \
                        intel-media-driver \
+                       libva-intel-driver \
                        libvpl \
-                       mesa-va-drivers-freeworld"
+                       mesa-va-drivers-freeworld \
+                       mesa-vulkan-drivers-freeworld.x86_64"
 
 RUN dnf install -y \
       https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm \
       https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-$(rpm -E %fedora).noarch.rpm && \
-    dnf install -y $REQUIRED_PACKAGES && \
+    dnf install -y --allowerasing $REQUIRED_PACKAGES && \
     dnf clean all
 
 # libmfx is not available in Fedora so we build from sources (see: https://github.com/games-on-whales/wolf/issues/221)
