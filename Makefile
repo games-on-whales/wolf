@@ -108,8 +108,8 @@ help: ## Show this help
 configure: ## Configure cmake in BUILD_DIR
 	$(CMAKE) -B $(BUILD_DIR) -S . -G Ninja $(CMAKE_ARGS_ALL)
 
-build: configure ## Build wolf + fake-udev
-	$(NINJA) -C $(BUILD_DIR) wolf fake-udev
+build: configure ## Build wolf + fake-udev + fake-uinput
+	$(NINJA) -C $(BUILD_DIR) wolf fake-udev fake_uinput
 
 test-build: configure ## Build the Catch2 unit test suite
 	$(NINJA) -C $(BUILD_DIR) wolftests
