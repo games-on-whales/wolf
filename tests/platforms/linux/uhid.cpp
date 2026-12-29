@@ -242,6 +242,27 @@ TEST_CASE("Plug a PS5 pad with its hidraw node before its input nodes", "[UHID]"
   REQUIRE_THAT(plugged.front()["DEVNAME"], StartsWith("/dev/hidraw"));
 }
 
+TEST_CASE("PS_USB override creates a wired PS5 pad", "[UHID]") {
+  events::App app = {};
+  auto session = events::StreamSession{.event_bus = std::make_shared<events::EventBusType>(),
+                                       .app = std::make_shared<events::App>(app)};
+  session.client_settings =
+      wolf::config::ClientSettings{.controllers_override = {wolf::config::ControllerType::PS_USB}};
+  auto c_pkt = pkts::CONTROLLER_ARRIVAL_PACKET{.controller_number = 0,
+                                               .controller_type = pkts::PS,
+                                               .capabilities = pkts::ANALOG_TRIGGERS | pkts::RUMBLE | pkts::TOUCHPAD};
+  c_pkt.type = pkts::CONTROLLER_ARRIVAL;
+  control::handle_input(session, {}, &c_pkt);
+  std::this_thread::sleep_for(std::chrono::milliseconds(400));
+
+  auto udev_events = std::get<PS5Joypad>(*session.joypads->load()->at(0)).get_udev_events();
+  REQUIRE(udev_events.size() >= 5);
+  for (auto event : udev_events) {
+    // 0003 is BUS_USB, a Bluetooth pad would be 0005
+    REQUIRE_THAT(event["DEVPATH"], StartsWith("/devices/virtual/misc/uhid/0003:054C"));
+  }
+}
+
 TEST_CASE("fake-udev command carries the subsystem of the event", "[UHID]") {
   events::App app = {};
   auto session = events::StreamSession{.event_bus = std::make_shared<events::EventBusType>(),

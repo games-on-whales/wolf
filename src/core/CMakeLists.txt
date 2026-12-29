@@ -51,8 +51,9 @@ if (UNIX AND NOT APPLE)
     else ()
         FetchContent_Declare(
                 inputtino
-                GIT_REPOSITORY https://github.com/games-on-whales/inputtino.git
-                GIT_TAG fd136cf)
+                # TODO: switch back to games-on-whales/inputtino once games-on-whales/inputtino#49 is merged
+                GIT_REPOSITORY https://github.com/urwrstkn8mare/inputtino.git
+                GIT_TAG b4657bf)
         FetchContent_MakeAvailable(inputtino)
     endif ()
 

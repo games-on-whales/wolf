@@ -1411,6 +1411,7 @@
                   "enum": [
                     "XBOX",
                     "PS",
+                    "PS_USB",
                     "NINTENDO",
                     "AUTO"
                   ]
@@ -1775,6 +1776,7 @@
               "enum": [
                 "XBOX",
                 "PS",
+                "PS_USB",
                 "NINTENDO",
                 "AUTO"
               ]
