@@ -157,6 +157,7 @@ static moonlight::control::pkts::CONTROLLER_TYPE get_controller_type(const Contr
   case ControllerType::XBOX:
     return moonlight::control::pkts::CONTROLLER_TYPE::XBOX;
   case ControllerType::PS:
+  case ControllerType::PS_USB:
     return moonlight::control::pkts::CONTROLLER_TYPE::PS;
   case ControllerType::NINTENDO:
     return moonlight::control::pkts::CONTROLLER_TYPE::NINTENDO;

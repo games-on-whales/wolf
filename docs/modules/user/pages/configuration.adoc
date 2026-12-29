@@ -327,7 +327,8 @@ The available joypad types are:
 * `auto` (default)
 * `xbox`
 * `nintendo`
-* `ps`
+* `ps`: a DualSense connected over Bluetooth
+* `ps_usb` (`"PS_USB"` in the config file): the same DualSense, connected over USB. Try this when a game run through Proton ignores the pad, or misreads it, with `ps`. For Steam games you might also have to disable Steam Input in the game properties.
 
 ==== Auto-detection: UNKNOWN clients with motion get a DualSense
 
@@ -347,7 +348,7 @@ Sibling of `controllers_override`: same shape of "operator wants type X" but gat
 motion_controller_override = "PS" # motion-capable clients get a DualSense
 ....
 
-Available values are the same as `controllers_override` (`auto` (default) / `xbox` / `nintendo` / `ps`); `auto` defers to the auto-detection above.
+Available values are the same as `controllers_override` (`auto` (default) / `xbox` / `nintendo` / `ps` / `ps_usb`); `auto` defers to the auto-detection above.
 
 Precedence: per-slot `controllers_override` > per-client `motion_controller_override` > auto-detection.
 

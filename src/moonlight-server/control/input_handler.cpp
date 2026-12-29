@@ -98,6 +98,9 @@ std::shared_ptr<events::JoypadTypes> create_new_joypad(const events::StreamSessi
       }
     }
   }
+  const bool is_ps = final_type == wolf::config::ControllerType::PS ||
+                     final_type == wolf::config::ControllerType::PS_USB;
+
   switch (final_type) {
   case wolf::config::ControllerType::AUTO:
   case wolf::config::ControllerType::XBOX: {
@@ -120,10 +123,18 @@ std::shared_ptr<events::JoypadTypes> create_new_joypad(const events::StreamSessi
     }
     break;
   }
-  case wolf::config::ControllerType::PS: {
-    logs::log(logs::info, "Creating PS joypad for controller {}", controller_number);
+  case wolf::config::ControllerType::PS:
+  case wolf::config::ControllerType::PS_USB: {
+    // Proton rewrites the reports of a Bluetooth DualSense, which breaks games that talk to the pad directly
+    // (ex: via libScePad); those need the pad to look wired.
+    const bool use_bluetooth = final_type == wolf::config::ControllerType::PS;
+    logs::log(logs::info,
+              "Creating PS joypad ({}) for controller {}",
+              use_bluetooth ? "Bluetooth" : "USB",
+              controller_number);
     auto result = PS5Joypad::create(
-        {.name = "Wolf DualSense (virtual) pad", .vendor_id = 0x054C, .product_id = 0x0CE6, .version = 0x8111});
+        {.name = "Wolf DualSense (virtual) pad", .vendor_id = 0x054C, .product_id = 0x0CE6, .version = 0x8111},
+        use_bluetooth);
     if (!result) {
       logs::log(logs::error, "Failed to create PS5 joypad: {}", result.getErrorMessage());
       return {};
@@ -167,7 +178,7 @@ std::shared_ptr<events::JoypadTypes> create_new_joypad(const events::StreamSessi
     break;
   }
 
-  if (capabilities & ACCELEROMETER && final_type == wolf::config::ControllerType::PS) {
+  if (capabilities & ACCELEROMETER && is_ps) {
     // Request acceleromenter events from the client at 100 Hz
     logs::log(logs::info, "Requesting accelerometer events for controller {}", controller_number);
     auto accelerometer_pkt = ControlMotionEventPacket{
@@ -179,7 +190,7 @@ std::shared_ptr<events::JoypadTypes> create_new_joypad(const events::StreamSessi
     encrypt_and_send(plaintext, session.aes_key, connected_client);
   }
 
-  if (capabilities & GYRO && final_type == wolf::config::ControllerType::PS) {
+  if (capabilities & GYRO && is_ps) {
     // Request gyroscope events from the client at 100 Hz
     logs::log(logs::info, "Requesting gyroscope events for controller {}", controller_number);
     auto gyro_pkt = ControlMotionEventPacket{

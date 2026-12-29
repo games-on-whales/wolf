@@ -9,6 +9,8 @@ namespace wolf::config {
 enum class ControllerType {
   XBOX,
   PS,
+  /* Same DualSense as PS, but presented as wired (USB) instead of Bluetooth */
+  PS_USB,
   NINTENDO,
   AUTO
 };
