@@ -538,7 +538,7 @@ TEST_CASE("HTTP Pairing", "[MoonlightProtocol]") {
 
     client_cache = *(app_state->pairing_cache->load().get().find(cache_key)); // Copy it out for later steps
 
-    // Second time should fail
+    // Restarting phase 1 replaces the interrupted attempt.
     phase_1 = endpoints::pair_phase1(app_state,
                                      "0.0.0.0",
                                      "1.1.1.1",
@@ -546,8 +546,14 @@ TEST_CASE("HTTP Pairing", "[MoonlightProtocol]") {
                                      moonlight_data.salt,
                                      cache_key);
     result = phase_1->get_future().get();
-    REQUIRE(result.status == SimpleWeb::StatusCode::client_error_bad_request);
-    REQUIRE(app_state->pairing_cache->load().get().find(cache_key) == nullptr); // We should have removed from the cache
+    REQUIRE(result.status == SimpleWeb::StatusCode::success_ok);
+    REQUIRE(app_state->pairing_cache->load().get().find(cache_key));
+    auto restarted_cache = *(app_state->pairing_cache->load().get().find(cache_key));
+    REQUIRE(restarted_cache.last_phase == state::PAIR_PHASE::GETSERVERCERT);
+    REQUIRE_FALSE(restarted_cache.server_secret.has_value());
+    REQUIRE_FALSE(restarted_cache.client_hash.has_value());
+    REQUIRE(endpoints::pair_phase2(app_state, restarted_cache, moonlight_data.client_challenge, cache_key).status ==
+            SimpleWeb::StatusCode::success_ok);
 
     // Calling phase 3 before phase 2
     auto phase_3 = endpoints::pair_phase3(app_state, client_cache, moonlight_data.server_challenge_resp, cache_key);

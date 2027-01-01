@@ -112,10 +112,8 @@ std::shared_ptr<boost::promise<XMLResult>> pair_phase1(const immer::box<state::A
                                                        const std::string &cache_key) {
   auto future_result = std::make_shared<boost::promise<XMLResult>>();
   if (state->pairing_cache->load()->find(cache_key)) {
-    future_result->set_value(
-        {SimpleWeb::StatusCode::client_error_bad_request, fail_pair("Out of order pair request (phase 1)")});
+    // A repeated phase 1 starts a fresh handshake for this client and IP.
     remove_pair_session(state, cache_key);
-    return future_result;
   }
 
   auto future_pin = std::make_shared<boost::promise<std::string>>();
