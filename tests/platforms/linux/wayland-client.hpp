@@ -4,7 +4,9 @@ extern "C" {
 #include "wayland-relative-pointer-client-protocol.h"
 #include "wayland-xdg-shell-client-protocol.h"
 }
+#include <atomic>
 #include <catch2/catch_test_macros.hpp>
+#include <chrono>
 #include <core/virtual-display.hpp>
 #include <errno.h>
 #include <fcntl.h>
@@ -32,6 +34,11 @@ struct WClientState { // The trick here to use shared_ptr is so that it'll autom
   std::shared_ptr<wl_keyboard> keyboard = {};
   std::shared_ptr<wl_pointer> pointer = {};
   std::shared_ptr<zwp_relative_pointer_v1> relative_pointer = {};
+
+  // Set once the compositor's initial xdg configure arrived (and was acked by
+  // the listener). Attaching a buffer before that is a protocol error, so
+  // commit_frame callers must wait for it (see w_wait_for_configure).
+  std::atomic<bool> configured = {false};
 };
 
 constexpr int WINDOW_WIDTH = 640;
@@ -185,8 +192,28 @@ static const struct xdg_surface_listener xdg_surface_listener = {
           WClientState *state = static_cast<WClientState *>(data);
           xdg_surface_ack_configure(xdg_surface, serial);
           commit_frame(state);
+          state->configured.store(true);
         },
 };
+
+// Dispatch client events until the compositor's initial xdg configure arrived
+// (the xdg_surface listener acks it and commits the first frame). Returns false
+// on timeout or fatal display error.
+static bool w_wait_for_configure(wl_display *display, WClientState *state, int timeout_ms = 3000) {
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+  while (!state->configured.load()) {
+    if (wl_display_get_error(display) != 0) {
+      return false;
+    }
+    if (wl_display_dispatch(display) < 0) {
+      return wl_display_get_error(display) == 0;
+    }
+    if (std::chrono::steady_clock::now() > deadline) {
+      return false;
+    }
+  }
+  return true;
+}
 
 void w_display_create_window(WClientState &w_state) {
   auto surface = wl_compositor_create_surface(w_state.compositor.get());

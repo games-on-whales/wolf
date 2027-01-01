@@ -3,7 +3,6 @@ CMakeCache.txt
 CMakeFiles
 CMakeScripts
 Testing
-Makefile
 cmake_install.cmake
 install_manifest.txt
 compile_commands.json
@@ -22,3 +21,14 @@ build/
 .clj-kondo
 .lsp
 .tmp-local/
+
+# Nix devShell runtime state (WOLF_CFG_FOLDER default: ./cfg) - contains
+# generated certificates
+cfg/
+
+# Nix devShell artifacts
+result
+.cache/
+
+# Zed editor project config (local only)
+.zed/

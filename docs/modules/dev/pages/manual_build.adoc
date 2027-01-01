@@ -1,40 +1,66 @@
 = Dev environment setup
 
-== Devcontainers
+== Nix (recommended)
 
-We provide a https://containers.dev/[devcontainer] configuration that will allow you to automatically setup a development environment for Wolf.
-The advantage of this solution is that you'll be running the code in the exact same environment as users of the official docker image, plus you don't have to worry about setting up the dependencies manually.
+The repository ships a `flake.nix` that provides the whole toolchain: the C++ compiler, Rust (for `gst-wayland-display`), a patched GStreamer 1.28.4 with the games-on-whales encoder fixes, gst-interpipe and the custom compositor plugin already on `GST_PLUGIN_PATH`.
 
-The following are a few quickstep to get you started on VSCode:
+(The devcontainer was removed in favor of this path: the flake gives the same dependencies without a container image to maintain.)
 
-* From an empty window open up the Command Palette using kbd:[CTRL+SHIFT+P] and search for `Dev containers: Clone Repository in Container Volume`
-* Follow the instructions, you'll be asked to provide the repository URL, branch and so on; when you've finished VSCode will start building the container
+[source,bash]
+....
+nix develop            # enter the dev shell
+make build             # cmake configure + wolf and fake-udev
+make run               # start wolf
+make test              # build and run the unit tests
+make help              # all targets and knobs
+....
 
-.Give it time, this will go on for a while; luckily, only the first time you'll have to wait this long.
-image::ROOT:devcontainers_build.png[]
+The `Makefile` is the single source of truth for the build/test commands: CI and `docker/wolf.Dockerfile` call the same targets.
 
-Once the process is over you should be able to see the files on the left panel, and you can start editing the code.
-Soon enough you'll get this prompt:
+On a GPU host that you also use for streaming, pass your container socket when running the docker tests:
 
-image::ROOT:devcontainer_pick_tools.png[]
+[source,bash]
+....
+make test DOCKER_SOCKET_PATH=$XDG_RUNTIME_DIR/podman/podman.sock # podman
+....
 
-Pick the last option: `Clang ....` and you'll be ready to go.
+=== Host requirements
 
-=== Build and run Wolf
+Running Wolf directly on the host (outside the official image) needs a few host-side permissions that the image normally provides:
 
-In the bottom left corner of the window you should see these 3 handy little buttons, respectively: build, debug and run
+uinput/uhid:: +
+Wolf's `85-wolf.rules` udev rules give the user access to `/dev/uinput` and `/dev/uhid` (virtual gamepads), and keep wolf-created virtual devices from driving the host desktop. +
+Without them the `inputtino`/`uhid` unit tests fail with `Permission denied`
 
-image::ROOT:devcontainer_buttons.png[]
+firewall:: +
+Open the Moonlight ports for external clients: TCP 47984, 47989, 48010 and UDP 47999, 48100, 48200
 
-Pressing the play button should compile and start Wolf and you should be able to see the logs in the terminal.
-To stop it, just press kbd:[CTRL+C] in the terminal.
+container socket:: +
+Wolf spawns app containers through the Docker API; point `WOLF_DOCKER_SOCKET` (runtime) or `DOCKER_SOCKET_PATH` (tests) at your podman/docker socket
 
-=== Run unit tests
+On NixOS these are:
 
-To run tests you have to change the cmake target from the default `wolf` to `wolftests`.
-You can do that by clicking the cmake button on the bottom left corner of the window and selecting `wolftests` from the project outline.
+[source,nix]
+....
+# wolf host-side requirements (see also 85-wolf.rules in the repo root)
+services.udev.extraRules = ''
+  KERNEL=="uinput", SUBSYSTEM=="misc", MODE="0660", GROUP="input", OPTIONS+="static_node=uinput", TAG+="uaccess"
+  KERNEL=="uhid", MODE="0660", GROUP="input", TAG+="uaccess"
+  SUBSYSTEM=="input",  ATTR{name}=="Wolf *virtual*",  MODE="0660", GROUP="input", ENV{ID_SEAT}="seat9", TAG-="uaccess"
+  SUBSYSTEMS=="input", ATTRS{name}=="Wolf *virtual*", MODE="0660", GROUP="input", ENV{ID_SEAT}="seat9", TAG-="uaccess"
+  KERNEL=="hidraw*",   ATTRS{uevent}=="*HID_NAME=Wolf *virtual*", MODE="0660", GROUP="input", ENV{ID_SEAT}="seat9", TAG-="uaccess"
+'';
 
-image::ROOT:devcontainer_tests.png[]
+networking.firewall = {
+  allowedTCPPorts = [ 47984 47989 48010 ];
+  allowedUDPPorts = [ 47999 48100 48200 ];
+};
+
+# rootless podman socket for WOLF_DOCKER_SOCKET / DOCKER_SOCKET_PATH
+services.podman.socket.enable = true; # plus the podman module of your choice
+....
+
+On a non-NixOS distro, copy `85-wolf.rules` into `/etc/udev/rules.d/`, reload with `udevadm control --reload-rules && udevadm trigger`, and open the ports with your firewall tool of choice.
 
 == Manual installation
 

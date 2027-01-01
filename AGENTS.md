@@ -25,11 +25,21 @@ Prebuilt guest-app containers live in [games-on-whales/gow](https://github.com/g
 
 ## Build & test
 
-Two supported paths, both documented in `docs/modules/dev/pages/manual_build.adoc`:
+All common commands go through the `Makefile` — the single source of truth, shared by local dev, CI (`linux-build-test.yml`) and `docker/wolf.Dockerfile`:
 
-- **Devcontainer (recommended)** — `docker/wolf.Dockerfile` target `wolf-builder` via `.devcontainer/`,
-  so you build in the exact environment of the official image with all deps preinstalled (VS Code:
-  *Dev Containers: Clone Repository in Container Volume*, pick the Clang kit).
+```bash
+make build    # cmake configure + wolf and fake-udev
+make run      # start wolf
+make test     # build and run the unit tests (Catch2)
+make help     # all targets and knobs
+```
+
+Supported environments, both documented in `docs/modules/dev/pages/manual_build.adoc`:
+
+- **Nix devShell (recommended)** — `nix develop` provides the C++ toolchain, Rust (for
+  `gst-wayland-display`), the patched GStreamer 1.28.4 (games-on-whales encoder fixes), gst-interpipe
+  and the compositor plugin on `GST_PLUGIN_PATH`. Host-side requirements (uinput/uhid udev rules,
+  firewall ports, container socket) are in the same doc.
 - **Manual host build** — build Wolf outside Docker (Docker must still be installed for Wolf to do
   anything useful). The doc covers building GStreamer and `gst-wayland-display` from source, apt deps,
   the required `LD_LIBRARY_PATH`/`PKG_CONFIG_PATH`/etc. env, and a `runwolf.sh` template of `WOLF_*`
@@ -39,14 +49,8 @@ Most C++ deps are fetched at configure time via CMake `FetchContent` (fmt, tomlp
 eventbus, Catch2, immer, boost via `BoostLoader`); system libs still needed include Boost, GStreamer,
 Wayland, libinput, libevdev, libudev, OpenSSL, PulseAudio, libdrm, libpci.
 
-```bash
-# Configure (matches CI). CI uses C++20; manual_build.adoc still shows 17 — prefer 20.
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=20 -DCATCH_DEVELOPMENT_BUILD=ON
-
-ninja -C build wolf         # server binary → build/src/moonlight-server/wolf
-ninja -C build wolftests    # test suite (Catch2)
-cd build/tests && ./wolftests
-```
+The unit test env (zero-copy off, clean `XDG_RUNTIME_DIR`, docker socket path) is encoded in the
+Makefile `test` target; `make test TEST_ARGS="[WAYLAND]"` filters by tag.
 
 Run a single test / subset with Catch2 selectors: `./wolftests "test name"`, `-c "section"`,
 `"[tag]"`, or `--list-tests`. Tests need `HOST_APPS_STATE_FOLDER`, `GST_PLUGIN_PATH` (where
@@ -58,7 +62,9 @@ Hardware/environment-dependent tests are gated by CMake options so CI can skip w
 `TEST_SDL`. CI runs a g++/clang matrix with `BUILD_SHARED_LIBS` both ON and OFF — keep both working.
 
 C++ is auto-formatted with clang-format (`.clang-format`, 120 col) and enforced in CI; run
-`clang-format -i` on changed files before committing. `.clang-tidy` is also present.
+`clang-format -i` on changed files before committing. CI lints with **clang-format 18**
+(`llvm@18` on Homebrew: `/opt/homebrew/opt/llvm@18/bin/clang-format`); newer versions
+can reformat differently and fail the lint. `.clang-tidy` is also present.
 
 ## Architecture
 
@@ -144,7 +150,7 @@ See `docs/modules/dev/pages/how-it-works.adoc` for the full picture.
 ## Runtime configuration (env vars)
 
 Behavior is driven by `WOLF_*` env vars read via `utils::get_env` (full working set in `wolf.cpp` and
-`.devcontainer/devcontainer.json`): `WOLF_CFG_FILE`, `WOLF_PRIVATE_KEY_FILE`/`WOLF_PRIVATE_CERT_FILE`,
+`docker/wolf.Dockerfile`): `WOLF_CFG_FILE`, `WOLF_PRIVATE_KEY_FILE`/`WOLF_PRIVATE_CERT_FILE`,
 `WOLF_LOG_LEVEL`, `WOLF_DOCKER_SOCKET`, `WOLF_RENDER_NODE`/`WOLF_ENCODER_NODE` (GPU DRI nodes),
 `WOLF_PULSE_IMAGE`, `WOLF_INTERNAL_IP`/`WOLF_INTERNAL_MAC`, `WOLF_USE_ZERO_COPY`,
 `WOLF_STOP_CONTAINER_ON_EXIT`. A few (e.g. `WOLF_EMBED_PULSE`, `PULSE_SERVER`) are set/consumed by
